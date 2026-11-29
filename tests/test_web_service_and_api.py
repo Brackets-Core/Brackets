@@ -231,7 +231,7 @@ class TestWebServiceAndApi(unittest.TestCase):
         self.assertTrue(res["success"])
         note = res["note"]
         self.assertEqual(note["title"], "Decisión de diseño")
-        self.assertEqual(note["project_id"], "Architecture")
+        self.assertEqual(note["project_id"], "ARCHITECTURE")
         self.assertEqual(len(note["content"]), 2)
 
         # Verificar reflejo en hub_data
@@ -654,7 +654,7 @@ class TestHttpServerIntegration(unittest.TestCase):
             created_note = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(created_note["success"])
             self.assertEqual(created_note["note"]["title"], "Nota vía REST")
-            self.assertEqual(created_note["note"]["project_id"], "Testing")
+            self.assertEqual(created_note["note"]["project_id"], "TESTING")
 
         # 2. Crear definición vía API
         def_url = f"{self.base_url}/api/definitions"
@@ -972,6 +972,27 @@ class TestHttpServerIntegration(unittest.TestCase):
         ids = [p["id"] for p in overview["projects"]]
         self.assertLess(ids.index("PROJ_ACT"), ids.index("PROJ_INA"))
         self.assertLess(ids.index("PROJ_INA"), ids.index("PROJ_RES"))
+
+    def test_note_project_normalization_and_renderer(self):
+        """Verifica normalización de project_id en Note y renderizado [PROYECTO] en Markdown."""
+        from generators.bitacora_renderer import BitacoraRenderer
+
+        res = self.service.create_note(
+            "HttpVault",
+            title="Arquitectura #[brackets]",
+            content=["Punto clave"],
+            year=2026,
+            week_number=40,
+        )
+        note = res["note"]
+        self.assertEqual(note["project_id"], "BRACKETS")
+
+        mgr = self.service.get_entity_manager(os.path.join(self.temp_dir, "HttpVault"))
+        self.assertIn("BRACKETS", mgr.projects)
+
+        week = mgr.load_week(2026, 40)
+        md_text = BitacoraRenderer.render_week(week, mgr)
+        self.assertIn("- ### [BRACKETS] Arquitectura", md_text)
 
 
 if __name__ == "__main__":

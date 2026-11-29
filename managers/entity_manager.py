@@ -936,9 +936,12 @@ class EntityManager:
                 month = f"{year}-{datetime.now().month:02d}"
 
         # Si se especificó topic_id y no viene project_id, heredar del topic
+        norm_proj = self.normalize_project_id(project_id)
         if topic_id and topic_id in self.topics:
-            if not project_id:
-                project_id = self.topics[topic_id].project_id
+            if not norm_proj:
+                norm_proj = self.normalize_project_id(self.topics[topic_id].project_id)
+        if norm_proj:
+            self.ensure_project(norm_proj)
 
         note = Note(
             id=note_id,
@@ -947,7 +950,7 @@ class EntityManager:
             created_at=today_str,
             month=month,
             week=week_num,
-            project_id=project_id,
+            project_id=norm_proj,
             topic_id=topic_id
         )
         self.notes[note_id] = note
@@ -1022,7 +1025,10 @@ class EntityManager:
         if content is not None:
             note.content = list(content)
         if project_id is not None:
-            note.project_id = project_id if project_id != "" else None
+            norm_proj = self.normalize_project_id(project_id)
+            if norm_proj:
+                self.ensure_project(norm_proj)
+            note.project_id = norm_proj
         if month is not None and month.strip():
             note.month = month.strip()
 

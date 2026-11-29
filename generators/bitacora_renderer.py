@@ -69,7 +69,12 @@ class BitacoraRenderer:
                 if not note:
                     continue
                 if note.title:
-                    lines.append(f"- ### {note.title}")
+                    proj_prefix = (
+                        f"[{note.project_id}] "
+                        if note.project_id and note.project_id != "POR_ASIGNAR" and f"[{note.project_id}]" not in note.title
+                        else ""
+                    )
+                    lines.append(f"- ### {proj_prefix}{note.title}")
                     used_def_ids.update(BitacoraRenderer._extract_definition_ids(note.title, manager))
                     for content_line in note.content:
                         lines.append(f"  - {content_line}")
