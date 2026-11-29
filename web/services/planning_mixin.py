@@ -421,3 +421,179 @@ class PlanningServiceMixin:
                 "project_id": idea.project_id
             }
         }
+
+    def _resolve_project(
+        self,
+        vault_identifier: Optional[str],
+        project_id: str,
+    ) -> tuple[str, EntityManager, str]:
+        """Resuelve vault, EntityManager y valida un project_id normalizado."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        pid = mgr.normalize_project_id(project_id)
+        if not pid or pid not in mgr.projects:
+            raise ValueError(f"Proyecto {project_id} no encontrado.")
+        return vault_path, mgr, pid
+
+    @staticmethod
+    def _collect_project_definitions(
+        mgr: EntityManager,
+        proj: Any,
+        topics: List[Any],
+        tasks: List[Any],
+        notes: List[Any],
+        ideas: List[Any],
+    ) -> List[Dict[str, Any]]:
+        """Recopila las definiciones referenciadas en títulos, descripciones, notas e ideas del proyecto."""
+        corpus: List[str] = []
+        if proj.name:
+            corpus.append(proj.name)
+        if proj.description:
+            corpus.append(proj.description)
+        for top in topics:
+            if top.title:
+                corpus.append(top.title)
+        for task in tasks:
+            if task.title:
+                corpus.append(task.title)
+            if task.description:
+                corpus.append(task.description)
+        for note in notes:
+            if note.title:
+                corpus.append(note.title)
+            corpus.extend(line for line in note.content if line)
+        for idea in ideas:
+            if idea.title:
+                corpus.append(idea.title)
+            corpus.extend(line for line in idea.content if line)
+
+        full_text = " ".join(corpus)
+        matched: List[Dict[str, Any]] = []
+        for d in mgr.definitions.values():
+            clean_key = d.id.replace("[", "").replace("]", "").replace("🎫", "").strip()
+            if d.id in full_text or (clean_key and clean_key in full_text):
+                matched.append({
+                    "id": d.id,
+                    "url": d.url,
+                    "title": d.title,
+                    "type": d.type,
+                })
+        return matched
+
+    def get_project_detail(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+    ) -> Dict[str, Any]:
+        """Obtiene el detalle completo de un proyecto tras sincronizar su página Markdown."""
+        from generators.project_page_renderer import ProjectPageRenderer
+        from managers.project_page_sync_service import ProjectPageSyncService
+
+        vault_path, mgr, pid = self._resolve_project(vault_identifier, project_id)
+        sync_res = ProjectPageSyncService(mgr, vault_path).sync_project_from_markdown(pid)
+        proj = mgr.projects[pid]
+
+        stats = mgr.get_project_stats(pid)
+        assigned_ids = getattr(mgr, "get_all_assigned_task_ids", mgr.get_scheduled_task_ids)()
+
+        proj_tasks = [t for t in mgr.tasks.values() if mgr.normalize_project_id(t.project_id) == pid]
+        active_tasks = [self._serialize_task(t) for t in proj_tasks if t.is_pending and t.id in assigned_ids]
+        backlog_tasks = [self._serialize_task(t) for t in proj_tasks if t.is_pending and t.id not in assigned_ids]
+        completed_tasks = [
+            self._serialize_task(t)
+            for t in sorted(
+                (t for t in proj_tasks if t.is_done or t.is_cancelled),
+                key=lambda x: x.completed_at or "",
+                reverse=True,
+            )
+        ]
+        stats["total_pomodoro_minutes"] = sum(getattr(t, "time_spent_minutes", 0) or 0 for t in proj_tasks)
+
+        proj_topics = sorted(
+            (top for top in mgr.topics.values() if mgr.normalize_project_id(top.project_id) == pid),
+            key=lambda x: x.id,
+        )
+        proj_notes = sorted(
+            (n for n in mgr.notes.values() if mgr.normalize_project_id(n.project_id) == pid),
+            key=lambda x: (x.created_at or "", x.id),
+            reverse=True,
+        )
+        proj_ideas = sorted(
+            (i for i in mgr.ideas.values() if mgr.normalize_project_id(i.project_id) == pid),
+            key=lambda x: x.id,
+        )
+
+        definitions = self._collect_project_definitions(
+            mgr, proj, proj_topics, proj_tasks, proj_notes, proj_ideas
+        )
+        md_file = sync_res.get("file") or os.path.basename(
+            ProjectPageRenderer.get_project_page_path(vault_path, pid)
+        )
+
+        return {
+            "project": {
+                "id": proj.id,
+                "name": proj.name,
+                "description": proj.description,
+                "status": mgr.normalize_project_status(proj.status),
+                "md_file": md_file,
+            },
+            "stats": stats,
+            "topics": [
+                {
+                    "id": top.id,
+                    "title": top.title,
+                    "project_id": top.project_id,
+                    "status": top.status,
+                    "created_at": top.created_at,
+                }
+                for top in proj_topics
+            ],
+            "active_tasks": active_tasks,
+            "backlog_tasks": backlog_tasks,
+            "completed_tasks": completed_tasks,
+            "notes": [
+                {
+                    "id": n.id,
+                    "title": n.title,
+                    "content": n.content,
+                    "project_id": n.project_id,
+                    "created_at": n.created_at,
+                }
+                for n in proj_notes
+            ],
+            "ideas": [
+                {
+                    "id": i.id,
+                    "title": i.title,
+                    "status": i.status,
+                    "project_id": i.project_id,
+                }
+                for i in proj_ideas
+            ],
+            "definitions": definitions,
+        }
+
+    def sync_project_page(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+    ) -> Dict[str, Any]:
+        """Sincroniza y renderiza la página Markdown de un proyecto concreto."""
+        from managers.project_page_sync_service import ProjectPageSyncService
+
+        vault_path, mgr, pid = self._resolve_project(vault_identifier, project_id)
+        res = ProjectPageSyncService(mgr, vault_path).sync_project_from_markdown(pid)
+        return {"success": True, **res}
+
+    def sync_all_project_pages(
+        self,
+        vault_identifier: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Sincroniza y renderiza las páginas Markdown de todos los proyectos del vault."""
+        from managers.project_page_sync_service import ProjectPageSyncService
+
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        res = ProjectPageSyncService(mgr, vault_path).sync_and_render_all_projects()
+        return {"success": True, **res}

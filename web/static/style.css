@@ -1027,6 +1027,14 @@ body::after {
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.task-project-tag:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .task-desc-box {
@@ -1064,8 +1072,19 @@ body::after {
   background-color: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: calc(var(--item-pad-y, 3px) + 1px) 10px;
+  padding: var(--item-pad-y, 3px) 9px;
   transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.note-card:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-card-hover);
+}
+
+.note-compact-title {
+  font-size: var(--item-title-size, 0.9rem);
+  color: var(--text-main);
 }
 
 .note-header {
@@ -3893,4 +3912,192 @@ body::after {
 
 .detail-add-subtask-row .edit-input {
   flex: 1;
+}
+
+/* ==========================================================================
+   Dedicated Project Page View (#projectPageView)
+   ========================================================================== */
+.project-page-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.proj-page-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.proj-page-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.proj-page-title-wrap {
+  min-width: 0;
+}
+
+.proj-page-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-bright);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.proj-page-desc {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.proj-page-topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proj-md-pill {
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+
+.proj-metrics-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proj-progress-track {
+  height: 7px;
+  margin-top: 0;
+}
+
+.proj-quick-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.proj-quick-add-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.proj-quick-add-select {
+  min-width: 150px;
+}
+
+.proj-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.proj-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.proj-section-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proj-task-meta-pill {
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.proj-completed-details {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+}
+
+.proj-completed-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  list-style: none;
+  user-select: none;
+}
+
+.proj-completed-summary::-webkit-details-marker {
+  display: none;
+}
+
+.proj-completed-summary::before {
+  content: "▸";
+  font-size: 0.85rem;
+  transition: transform 0.15s ease;
+}
+
+.proj-completed-details[open] > .proj-completed-summary::before {
+  transform: rotate(90deg);
+}
+
+.proj-completed-list {
+  margin-top: 10px;
+}
+
+.proj-card-header-link:hover strong {
+  color: var(--accent);
+}
+
+.btn-open-project-page {
+  font-size: 0.76rem;
+  padding: 3px 8px;
+}
+
+@media (max-width: 640px) {
+  .proj-page-topbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .proj-quick-add-select,
+  .proj-quick-add-btn {
+    flex: 1;
+  }
 }

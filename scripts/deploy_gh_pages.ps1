@@ -45,6 +45,7 @@ $StaticAssets = @(
     "js\task_utils.js",
     "js\visual_settings.js",
     "js\autocomplete.js",
+    "js\project_view.js",
     "sw.js",
     "manifest.webmanifest",
     "icon-192.svg",

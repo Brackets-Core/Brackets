@@ -148,6 +148,17 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
                     vault = query.get("vault", [None])[0]
                     return self._send_json(200, svc.get_projects_overview(vault_identifier=vault))
 
+                elif (proj_match := re.match(r"^/api/projects/([^/]+)$", path)):
+                    project_id = urllib.parse.unquote(proj_match.group(1))
+                    vault = query.get("vault", [None])[0]
+                    try:
+                        return self._send_json(
+                            200,
+                            svc.get_project_detail(vault_identifier=vault, project_id=project_id),
+                        )
+                    except ValueError as e:
+                        return self._send_json(404, {"error": str(e)})
+
                 elif path == "/api/backlog":
                     vault = query.get("vault", [None])[0]
                     project_id = query.get("project_id", [None])[0]
@@ -204,6 +215,8 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
         ("/api/weeks/weight", "_handle_weeks_weight"),
         ("/api/recurring", "_handle_post_recurring"),
         ("/api/recurring/apply", "_handle_post_recurring_apply"),
+        (re.compile(r"^/api/projects/sync-all$"), "_handle_post_projects_sync_all"),
+        (re.compile(r"^/api/projects/([^/]+)/sync$"), "_handle_post_project_sync"),
         ("/api/projects", "_handle_post_project"),
         ("/api/backlog", "_handle_post_backlog"),
         ("/api/backlog/schedule", "_handle_post_backlog_schedule"),
@@ -435,6 +448,18 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
             week_number=self._extract_week(body),
         )
         return self._send_json(200, res)
+
+    def _handle_post_projects_sync_all(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        res = svc.sync_all_project_pages(vault_identifier=body.get("vault"))
+        return self._send_json(200, res)
+
+    def _handle_post_project_sync(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        project_id = urllib.parse.unquote(match.group(1))
+        try:
+            res = svc.sync_project_page(vault_identifier=body.get("vault"), project_id=project_id)
+            return self._send_json(200, res)
+        except ValueError as e:
+            return self._send_json(404, {"error": str(e)})
 
     def _handle_post_project(self, svc: BracketsWebService, body: dict):
         res = svc.create_project(
