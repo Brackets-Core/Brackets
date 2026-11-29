@@ -66,16 +66,16 @@ Cola inmediata priorizada:
 - [x] Menu por tipo de vault (work/personal) con reglas de visibilidad mas finas (implementado con `context_tag: vault_type_work` / `vault_type_personal`).
 - [x] Inyeccion de contexto vivo en dashboard principal (implementado en `DailyHubController`: semana actual, tareas del dia, notas semanales, proyectos vinculados).
 - [x] Limpieza de pausas no esenciales en la navegacion de menus (quick-keys + flechas + Enter).
-- [ ] Añadir smoke test unico para validar vault nuevo en un comando.
+- [x] Añadir smoke test unico para validar vault nuevo en un comando (implementado en `tests/test_new_vault_smoke.py`: `python -m unittest tests/test_new_vault_smoke.py`).
 - [ ] Crear `MULTIROOT_WORKFLOW.md`.
 - [x] Corregir rutas desactualizadas en README de `test-vault` (obsoleto: el repo `test-vault` ya no esta presente en el workspace actual).
 - [x] Modularizar aun mas `main.py` por responsabilidades (extraído a `core/cli_parser.py`, `core/cli_actions.py`, `core/startup.py`, `core/vault_selection.py`, `core/workspace_context.py`).
-- [ ] Modernizar empaquetado a `pyproject.toml`.
+- [x] Modernizar empaquetado a `pyproject.toml` (definido en `pyproject.toml` con `setuptools.build_meta`, dependencias y versión dinámica desde `version.VERSION`).
 
 ## Configuracion por vault y bitacoras
 
-- [ ] Hacer configurable por vault el bloque de preguntas iniciales semanales (incluyendo peso/salud).
-- [ ] Hacer configurable por vault la pregunta de ubicacion (casa/oficina/remoto).
+- [x] Hacer configurable por vault el bloque de preguntas iniciales semanales (incluyendo peso/salud) (via `feature_flags.weight` en `data/config.yaml` y `BracketsWebService._load_feature_flags()`, validado en `tests/test_service_mixins_and_flags.py` y `tests/test_new_vault_smoke.py`).
+- [x] Hacer configurable por vault la pregunta de ubicacion (casa/oficina/remoto) (via `feature_flags.location` en `data/config.yaml` y `location_options` en `work_calendar.yaml` / `config.yaml` via `BracketsWebService._load_location_options()`, validado en `tests/test_service_mixins_and_flags.py` y `tests/test_new_vault_smoke.py`).
 - [x] Hacer configurable por vault la duracion de semana (5 dias trabajo, 7 dias personal) (`vault_type` y `days_per_week` en `config.yaml`).
 - [ ] Definir modo opcional sin dimension temporal (solo notas/proyectos, sin bitacoras semanales).
 - [x] Crear opcion de ejecucion diaria para traspaso de tareas entre dias (implementado en `DailyHubController`: dashboard diario con cambio de dia activo).
@@ -90,7 +90,7 @@ Cola inmediata priorizada:
 - [ ] Posibilidad de cuentas atras para eventos al inicio de semana.
 - [ ] Consulta de prevision meteorologica semanal.
 - [ ] Plantilla editable de bitacora semanal con secciones predefinidas.
-- [ ] Crear apartado mensual de resumen del mes anterior por semanas.
+- [x] Crear apartado mensual de resumen del mes anterior por semanas (implementado en `MonthConsolidator.consolidate_month` y `BracketsWebService.consolidate_month` generando `[YYYY][MM].md` con logros, notas y bitácoras semanales; validado en `tests/test_consolidators.py` y `tests/test_new_vault_smoke.py`).
 - [ ] Potenciar sistema de links cruzados entre documentos para navegacion de agentes.
 
 ## Nuevas ideas agrupadas por tema (verificadas)
@@ -108,7 +108,7 @@ Cola inmediata priorizada:
 
 ### Tiempo, tareas y bitacora automatica
 
-- [ ] Medicion del tiempo con asignacion de tarea (PARCIAL: hay timer, falta asignacion formal a task-id).
+- [x] Medicion del tiempo con asignacion de tarea (implementado con asignación formal a `task_id` en `modules/pomodoro_timer.py`, campo `Task.time_spent_minutes` en `models/entities.py` y endpoint `POST /api/tasks/{task_id}/pomodoro` en `web/server.py`).
 - [ ] Edicion automatica de Bitacora basada en eventos de trabajo.
 - [x] Gestion de tareas por codigo (task-id unico, estado, prioridad y relaciones) — implementado via `EntityManager` con IDs estables `TSK-XXXX`, estados `pending/done/cancelled`, y `project_id` como relacion.
 

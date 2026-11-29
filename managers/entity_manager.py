@@ -751,6 +751,17 @@ class EntityManager:
         log4brackets.log_task_cancelled(task.id, task.project_id, task.title)
         return task
 
+    def log_task_time(self, task_id: str, minutes: int) -> Optional[Task]:
+        """Suma minutos invertidos a una tarea existente y persiste en tasks.yaml."""
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes <= 0:
+            raise ValueError("minutes debe ser un entero positivo (> 0).")
+        task = self.tasks.get(task_id)
+        if not task:
+            return None
+        task.time_spent_minutes = (getattr(task, "time_spent_minutes", 0) or 0) + minutes
+        self.save_tasks()
+        return task
+
     def sort_day_tasks_pending_first(self, day: DaySchedule) -> None:
         """Ordena los task_ids de un día colocando las tareas pendientes primero, luego completadas y canceladas."""
         def task_sort_key(tid: str) -> int:

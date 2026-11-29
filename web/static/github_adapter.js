@@ -12,6 +12,42 @@
 
   const STORAGE_KEY_CONFIG = 'brackets_github_config_v1';
   const STORAGE_KEY_ACTIVE_VAULT = 'brackets_preferred_vault_v1';
+  const STORAGE_KEY_TASK_TIME = 'brackets_gh_task_time_v1';
+
+  function loadTaskTimeMap() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return {};
+      const raw = localStorage.getItem(STORAGE_KEY_TASK_TIME);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveTaskTimeMap(timeMap) {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return;
+      localStorage.setItem(STORAGE_KEY_TASK_TIME, JSON.stringify(timeMap || {}));
+    } catch (_) {}
+  }
+
+  function getTaskTimeMinutes(vaultId, taskId) {
+    const map = loadTaskTimeMap();
+    const val = Number(map[`${vaultId}:${taskId}`]);
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  }
+
+  function incrementTaskTimeMinutes(vaultId, taskId, minutes) {
+    const map = loadTaskTimeMap();
+    const key = `${vaultId}:${taskId}`;
+    const prev = Number(map[key]);
+    const next = (Number.isFinite(prev) && prev > 0 ? prev : 0) + minutes;
+    map[key] = next;
+    saveTaskTimeMap(map);
+    return next;
+  }
 
   // Catálogo base de tipos de tarea y premojis (compatible con task_types.yaml)
   const DEFAULT_TASK_TYPES = [
@@ -2315,6 +2351,12 @@
         activeDay = weekState.days.find((d) => d.day_number === todayDate) || weekState.days[0] || null;
       }
 
+      const attachTaskTime = (tasks) =>
+        (Array.isArray(tasks) ? tasks : []).map((t) => ({
+          ...t,
+          time_spent_minutes: getTaskTimeMinutes(vault.id, t.id)
+        }));
+
       const daysData = weekState.days.map((d) => ({
         day_number: d.day_number,
         weekday_letter: d.weekday_letter,
@@ -2324,7 +2366,7 @@
         is_active: Boolean(activeDay && d.day_number === activeDay.day_number),
         is_today: d.day_number === todayDate,
         task_count: d.tasks.length,
-        tasks: d.tasks
+        tasks: attachTaskTime(d.tasks)
       }));
 
       const projSet = new Set(['GENERAL']);
@@ -2425,8 +2467,8 @@
             }
           : null,
         days: daysData,
-        today_tasks: activeDay ? activeDay.tasks : [],
-        week_tasks: weekState.week_tasks,
+        today_tasks: activeDay ? (daysData.find((d) => d.day_number === activeDay.day_number)?.tasks || []) : [],
+        week_tasks: attachTaskTime(weekState.week_tasks),
         notes: weekState.notes,
         topics: weekState.topics,
         definitions: weekState.definitions,
@@ -2706,6 +2748,26 @@
 
         await this.saveWeekState(vault, weekState, `chore(task): toggle "${found.task.title}" -> ${found.task.status}`);
         return { success: true, new_status: found.task.status, task: found.task };
+      }
+
+      // 4b. Register Pomodoro minutes: POST /api/tasks/:id/pomodoro
+      const mPomodoro = pathname.match(/^\/api\/tasks\/([^/]+)\/pomodoro$/);
+      if (mPomodoro && method === 'POST') {
+        const taskId = decodeURIComponent(mPomodoro[1]);
+        const found = this.findTaskInWeek(weekState, taskId);
+        if (!found) {
+          const err = new Error(`Tarea ${taskId} no encontrada.`);
+          err.status = 404;
+          throw err;
+        }
+        const minutes = Number(bodyObj && bodyObj.minutes);
+        if (!Number.isFinite(minutes) || minutes <= 0) {
+          const err = new Error('Los minutos deben ser mayores que 0.');
+          err.status = 400;
+          throw err;
+        }
+        const time_spent_minutes = incrementTaskTimeMinutes(vault.id, taskId, minutes);
+        return { success: true, task: { ...found.task, time_spent_minutes } };
       }
 
       // 5. Edit / Delete Task: PATCH/DELETE /api/tasks/:id

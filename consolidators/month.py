@@ -6,11 +6,13 @@ Refactorizado para usar BaseConsolidator y configuración centralizada.
 
 import os
 import re
-from typing import List, Tuple, Optional
+from collections import defaultdict
+from typing import List, Tuple, Optional, Dict
 from datetime import datetime
 
 # Importaciones de nueva arquitectura
 from core.base_consolidator import BaseConsolidator
+from utils.bitacora_parser import BitacoraMarkdownParser
 from utils.file_finder import FileFinder
 from utils.legacy_utils import safe_file_read, safe_file_write
 from config import MONTH_NAMES, SEASON_EMOJIS, WORKING_DIRECTORY
@@ -105,6 +107,116 @@ class MonthConsolidator(BaseConsolidator):
             cleaned_lines.append(line)
         return '\n'.join(cleaned_lines), defs
 
+    @staticmethod
+    def _parse_week_metadata(filepath: str) -> Tuple[Tuple[int, int, str], str]:
+        """Extrae clave de orden cronológico y etiqueta legible de una bitácora semanal."""
+        basename = os.path.basename(filepath)
+        match = re.search(r'Week(\d+)', basename)
+        if match:
+            week_digits = match.group(1)
+            return (0, int(week_digits), basename), f"Semana {week_digits.zfill(2)}"
+        return (1, 0, basename), basename
+
+    @staticmethod
+    def _compute_completion_rate(done: int, pending: int) -> float:
+        """Calcula el porcentaje de logro sobre tareas activas (done + pending)."""
+        active_total = done + pending
+        return round((done / active_total * 100), 1) if active_total > 0 else 0.0
+
+    def _build_monthly_summary_section(self, weekly_files: List[str]) -> List[str]:
+        """Genera la sección Markdown de resumen mensual por semanas y desglose por proyecto."""
+        if not weekly_files:
+            return []
+
+        ordered_files = sorted(
+            weekly_files,
+            key=lambda path: self._parse_week_metadata(path)[0],
+        )
+
+        lines: List[str] = [
+            "## 📈 Resumen Mensual por Semanas",
+            "",
+            "| Semana | ✅ Completadas | ⏳ Pendientes | 🚫 Canceladas | Total | % Logro |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+
+        total_done = 0
+        total_pending = 0
+        total_cancelled = 0
+        project_stats: Dict[str, Dict[str, int]] = defaultdict(
+            lambda: {"done": 0, "pending": 0, "cancelled": 0, "total": 0}
+        )
+
+        for weekly_file in ordered_files:
+            _, week_label = self._parse_week_metadata(weekly_file)
+            weekly_content = safe_file_read(weekly_file) or ""
+            sections = BitacoraMarkdownParser.parse_sections(weekly_content)
+
+            tasks = list(sections.get("week_tasks", []))
+            for day_tasks in sections.get("days", {}).values():
+                tasks.extend(day_tasks)
+
+            week_done = 0
+            week_pending = 0
+            week_cancelled = 0
+
+            for task in tasks:
+                status = task[0] if len(task) > 0 else "pending"
+                title = task[1] if len(task) > 1 else ""
+
+                if status == "done":
+                    week_done += 1
+                elif status == "cancelled":
+                    week_cancelled += 1
+                else:
+                    status = "pending"
+                    week_pending += 1
+
+                project_id, _ = BitacoraMarkdownParser.parse_project_tag(title)
+                if project_id:
+                    p_entry = project_stats[project_id]
+                    p_entry[status] += 1
+                    p_entry["total"] += 1
+
+            week_total = week_done + week_pending + week_cancelled
+            week_rate = self._compute_completion_rate(week_done, week_pending)
+            lines.append(
+                f"| {week_label} | {week_done} | {week_pending} | {week_cancelled} | {week_total} | {week_rate:.1f}% |"
+            )
+
+            total_done += week_done
+            total_pending += week_pending
+            total_cancelled += week_cancelled
+
+        grand_total = total_done + total_pending + total_cancelled
+        global_rate = self._compute_completion_rate(total_done, total_pending)
+        lines.append(
+            f"| **Total Global** | **{total_done}** | **{total_pending}** | **{total_cancelled}** | **{grand_total}** | **{global_rate:.1f}%** |"
+        )
+        lines.append("")
+
+        if project_stats:
+            lines.append("### 📂 Desglose por Proyecto")
+            lines.append("")
+            for project_id, stats in sorted(
+                project_stats.items(),
+                key=lambda item: (-item[1]["total"], item[0]),
+            ):
+                p_total = stats["total"]
+                p_done = stats["done"]
+                p_pending = stats["pending"]
+                p_cancelled = stats["cancelled"]
+                p_rate = self._compute_completion_rate(p_done, p_pending)
+                breakdown_parts = [f"{p_done} completadas", f"{p_pending} pendientes"]
+                if p_cancelled > 0:
+                    breakdown_parts.append(f"{p_cancelled} canceladas")
+                lines.append(
+                    f"- **{project_id}**: {p_total} tareas ({', '.join(breakdown_parts)} — {p_rate:.1f}% logro)"
+                )
+            lines.append("")
+
+        return lines
+
     def consolidate(self, year: int, month: int) -> bool:
         """
         Consolida todos los archivos de un mes en un único archivo.
@@ -167,6 +279,14 @@ class MonthConsolidator(BaseConsolidator):
         content_parts.append("---")
         content_parts.append("")
         
+        # 0. Resumen mensual por semanas (si hay bitácoras semanales)
+        if weekly_files:
+            summary_lines = self._build_monthly_summary_section(weekly_files)
+            if summary_lines:
+                content_parts.extend(summary_lines)
+                content_parts.append("---")
+                content_parts.append("")
+
         # 1. Agregar temas mensuales si existe
         if monthly_file:
             content_parts.append("## 📋 Temas Mensuales")

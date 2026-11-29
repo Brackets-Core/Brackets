@@ -191,6 +191,7 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
     # Tablas declarativas de enrutamiento para POST y PATCH
     _POST_ROUTES: tuple[tuple[str | re.Pattern[str], str], ...] = (
         ("/api/tasks", "_handle_post_task"),
+        (re.compile(r"^/api/tasks/([^/]+)/pomodoro$"), "_handle_post_task_pomodoro"),
         (re.compile(r"^/api/tasks/([^/]+)/toggle$"), "_handle_toggle_task"),
         (re.compile(r"^/api/days/(\d+)/location$"), "_handle_day_location"),
         ("/api/notes", "_handle_post_note"),
@@ -310,6 +311,20 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Handlers POST por dominio
     # ------------------------------------------------------------------
+
+    def _handle_post_task_pomodoro(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        task_id = match.group(1)
+        vault = body.get("vault")
+        minutes = body.get("minutes", 25)
+        try:
+            res = svc.log_task_pomodoro(
+                vault_identifier=vault,
+                task_id=task_id,
+                minutes=minutes,
+            )
+            return self._send_json(200, res)
+        except ValueError as e:
+            return self._send_json(400, {"error": str(e)})
 
     def _handle_post_task(self, svc: BracketsWebService, body: dict):
         title = body.get("title", "").strip()

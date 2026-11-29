@@ -44,6 +44,7 @@ $StaticAssets = @(
     "github_adapter.js",
     "js\task_utils.js",
     "js\visual_settings.js",
+    "js\autocomplete.js",
     "sw.js",
     "manifest.webmanifest",
     "icon-192.svg",

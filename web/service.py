@@ -479,6 +479,7 @@ class BracketsWebService(
             "created_at": task.created_at,
             "completed_at": task.completed_at,
             "rollover_ttl_weeks": task.rollover_ttl_weeks,
+            "time_spent_minutes": getattr(task, "time_spent_minutes", 0) or 0,
             "day_number": resolved_day,
             "is_week_task": resolved_week
         }
@@ -642,6 +643,33 @@ class BracketsWebService(
         res["success"] = True
         res["new_status"] = task.status
         return res
+
+    def log_task_pomodoro(
+        self,
+        vault_identifier: Optional[str] = None,
+        task_id: str = "",
+        minutes: int = 25,
+    ) -> Dict[str, Any]:
+        """Registra minutos Pomodoro invertidos en una tarea existente."""
+        if isinstance(minutes, bool):
+            raise ValueError("minutes debe ser un entero positivo (> 0).")
+        try:
+            minutes_int = int(minutes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("minutes debe ser un entero positivo (> 0).") from exc
+        if minutes_int <= 0:
+            raise ValueError("minutes debe ser un entero positivo (> 0).")
+
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        task = mgr.log_task_time(task_id, minutes_int)
+        if not task:
+            raise ValueError(f"Tarea {task_id} no encontrada.")
+
+        return {
+            "success": True,
+            "task": self._serialize_task(task),
+        }
 
     def set_day_location(
         self,
