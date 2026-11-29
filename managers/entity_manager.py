@@ -305,14 +305,26 @@ class EntityManager:
         """Devuelve la lista de proyectos registrados ordenados por ID."""
         return sorted(self.projects.values(), key=lambda p: p.id)
 
+    @staticmethod
+    def normalize_project_id(project_id: Optional[str]) -> Optional[str]:
+        """Normaliza un ID de proyecto; devuelve None para valores vacíos o POR_ASIGNAR."""
+        if not project_id:
+            return None
+        pid = str(project_id).strip().upper().replace(" ", "_")
+        if not pid or pid == "POR_ASIGNAR":
+            return None
+        return pid
+
     def ensure_project(
         self,
         project_id: str,
         name: Optional[str] = None,
         description: Optional[str] = None
-    ) -> Project:
+    ) -> Optional[Project]:
         """Garantiza que un proyecto exista en la base de datos."""
-        pid = project_id.strip().upper().replace(" ", "_")
+        pid = self.normalize_project_id(project_id)
+        if not pid:
+            return None
         if pid in self.projects:
             return self.projects[pid]
 
@@ -355,13 +367,14 @@ class EntityManager:
         if not topic_id:
             topic_id = self._generate_next_topic_id()
 
-        # Asegurar que el proyecto existe
-        self.ensure_project(project_id)
+        # Asegurar que el proyecto existe y normalizar su ID en el Topic
+        norm_proj = self.normalize_project_id(project_id) or "GENERAL"
+        self.ensure_project(norm_proj)
 
         topic = Topic(
             id=topic_id,
             title=title.strip(),
-            project_id=project_id,
+            project_id=norm_proj,
             status=status,
             created_at=today_str
         )
@@ -590,10 +603,15 @@ class EntityManager:
         if not task_id:
             task_id = self._generate_next_task_id()
 
+        norm_proj = self.normalize_project_id(project_id)
+
         # Si se especificó topic_id, heredar su project_id si no vino explícito
         if topic_id and topic_id in self.topics:
-            if not project_id:
-                project_id = self.topics[topic_id].project_id
+            if not norm_proj:
+                norm_proj = self.normalize_project_id(self.topics[topic_id].project_id)
+
+        if norm_proj:
+            self.ensure_project(norm_proj)
 
         resolved_completed_at = completed_at if (status == "done" and completed_at) else (today_str if status == "done" else None)
 
@@ -603,7 +621,7 @@ class EntityManager:
             status=status,
             created_at=today_str,
             completed_at=resolved_completed_at,
-            project_id=project_id,
+            project_id=norm_proj,
             topic_id=topic_id,
             recurring_id=recurring_id,
             task_type=task_type,

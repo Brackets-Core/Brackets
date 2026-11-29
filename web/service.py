@@ -534,6 +534,7 @@ class BracketsWebService:
         projects_list = [
             {"id": p.id, "name": p.name, "description": p.description, "status": p.status}
             for p in mgr.list_projects()
+            if p.id != "POR_ASIGNAR"
         ]
         top_menu = self._load_web_top_menu(vault_path)
 
@@ -661,7 +662,7 @@ class BracketsWebService:
 
         if target == "week":
             is_week_task = True
-        elif target.startswith("day:"):
+        elif target.startswith("day:") or target.isdigit():
             try:
                 target_day_num = int(target.replace("day:", ""))
             except ValueError:

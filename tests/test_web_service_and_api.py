@@ -105,7 +105,7 @@ class TestWebServiceAndApi(unittest.TestCase):
         task_data = res["task"]
         task_id = task_data["id"]
         self.assertEqual(task_data["status"], "done")
-        self.assertEqual(task_data["project_id"], "Security")
+        self.assertEqual(task_data["project_id"], "SECURITY")
         self.assertEqual(task_data["title"], "Revisar pull request de seguridad")
         self.assertIn("Token JWT", task_data.get("description", ""))
 
@@ -281,7 +281,7 @@ class TestWebServiceAndApi(unittest.TestCase):
         self.assertTrue(res["success"])
         topic = res["topic"]
         self.assertEqual(topic["title"], "Refactorización del Motor")
-        self.assertEqual(topic["project_id"], "Core")
+        self.assertEqual(topic["project_id"], "CORE")
 
         hub = self.service.get_hub_data(self.vault_dir, year=2026, week_number=40)
         self.assertTrue(any(t["title"] == "Refactorización del Motor" for t in hub.get("topics", [])))
@@ -687,7 +687,7 @@ class TestHttpServerIntegration(unittest.TestCase):
             created_top = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(created_top["success"])
             self.assertEqual(created_top["topic"]["title"], "Topic vía REST")
-            self.assertEqual(created_top["topic"]["project_id"], "DevOps")
+            self.assertEqual(created_top["topic"]["project_id"], "DEVOPS")
 
         # 4. GET /api/hub refleja notas, definiciones y topics
         hub_url = f"{self.base_url}/api/hub?vault=HttpVault&year=2026&week=40"
@@ -912,6 +912,34 @@ class TestHttpServerIntegration(unittest.TestCase):
         self.assertIn("    - [ ] Paso pendiente", rendered)
         self.assertIn("    - [x] Paso completado", rendered)
         self.assertIn("    - Nota normal de contexto", rendered)
+
+    def test_project_normalization_and_renderer_tag(self):
+        """Verifica normalización de project_id en EntityManager y renderizado #[PROYECTO] en Markdown."""
+        from managers.entity_manager import EntityManager
+        from generators.bitacora_renderer import BitacoraRenderer
+        from models.entities import Task
+
+        self.assertIsNone(EntityManager.normalize_project_id(None))
+        self.assertIsNone(EntityManager.normalize_project_id(""))
+        self.assertIsNone(EntityManager.normalize_project_id("POR_ASIGNAR"))
+        self.assertEqual(EntityManager.normalize_project_id("testing"), "TESTING")
+        self.assertEqual(EntityManager.normalize_project_id("my proj"), "MY_PROJ")
+
+        mgr = self.service.get_entity_manager(os.path.join(self.temp_dir, "HttpVault"))
+        topic = mgr.create_topic(title="Topic normalizado", project_id="testing")
+        self.assertEqual(topic.project_id, "TESTING")
+        self.assertIn("TESTING", mgr.projects)
+
+        t = mgr.create_task(title="Tarea heredada", topic_id=topic.id)
+        self.assertEqual(t.project_id, "TESTING")
+
+        line_with_proj = BitacoraRenderer._format_task_line(t)
+        self.assertEqual(line_with_proj, "  - [ ] Tarea heredada #[TESTING]")
+
+        line_unassigned = BitacoraRenderer._format_task_line(
+            Task(id="TSK-UN", title="Sin proyecto", project_id="POR_ASIGNAR")
+        )
+        self.assertEqual(line_unassigned, "  - [ ] Sin proyecto")
 
 
 if __name__ == "__main__":

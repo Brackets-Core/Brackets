@@ -133,6 +133,8 @@ class BitacoraRenderer:
         from models.task_types import TaskTypeRegistry
 
         formatted_title = TaskTypeRegistry.format_title_with_premoji(task.title, task.task_type)
+        if task.project_id and task.project_id != "POR_ASIGNAR" and f"#[{task.project_id}]" not in formatted_title:
+            formatted_title = f"{formatted_title} #[{task.project_id}]"
         if task.is_done:
             line = f"  - [x] {formatted_title}"
         elif task.is_cancelled:
