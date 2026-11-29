@@ -133,9 +133,25 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('resize', closeLocationPopover);
+let _lastWindowWidth = window.innerWidth;
+window.addEventListener('resize', () => {
+  const widthChanged = window.innerWidth !== _lastWindowWidth;
+  _lastWindowWidth = window.innerWidth;
+  const pop = document.getElementById('locationPopover');
+  if (pop && pop.contains(document.activeElement)) return;
+  if (widthChanged) closeLocationPopover();
+});
 
-const APP_PWA_VERSION = 'v23';
+// Evitar que al pulsar un botón de guardar se pierda el foco del input antes del click
+// (en móvil/tablet cerrar el teclado virtual en mousedown desplaza el layout o dispara resize antes del click)
+document.addEventListener('mousedown', (e) => {
+  const saveBtn = e.target.closest('.btn-edit-save, .btn-save-loc-note, .btn-popover-loc, .btn-inline-add');
+  if (saveBtn && document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+    e.preventDefault();
+  }
+});
+
+const APP_PWA_VERSION = 'v2.1.0';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -2202,6 +2218,10 @@ function toggleLocationPopover(dayNumber, currentEmoji, anchorEl, currentNote = 
   noteRow.addEventListener('click', (e) => e.stopPropagation());
   const noteInput = noteRow.querySelector('.location-note-input');
   const saveNoteBtn = noteRow.querySelector('.btn-save-loc-note');
+  saveNoteBtn.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
   saveNoteBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     saveDayLocation(currentEmoji, noteInput.value);
@@ -2296,11 +2316,10 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       const premojiSpan = task.premoji ? `<span class="task-premoji">${task.premoji}</span>` : '';
       const projSpan = task.project_id ? `<span class="task-project-tag">${escapeHtml(task.project_id)}</span>` : '';
 
-      let descHtml = '';
-      if (task.description) {
-        const lines = task.description.split('\n').filter((l) => l.trim().length > 0);
-        descHtml = `<div class="task-desc-box">${lines.map((l) => `<div class="task-desc-line">💬 ${renderRichInlineText(l)}</div>`).join('')}</div>`;
-      }
+      const hasDetails = Boolean(task.description && task.description.trim());
+      const descIndicator = hasDetails
+        ? `<span class="task-has-desc-indicator" title="Tiene descripción o subtareas">...</span>`
+        : '';
 
       const moveTodayBtn = (reorderType === 'week_tasks')
         ? `<button class="btn-item-action btn-move-today" type="button" title="Trasladar tarea a hoy"><span class="btn-move-today-icon">📅</span><span class="btn-move-today-label">Hoy</span></button>`
@@ -2314,11 +2333,11 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
             ${premojiSpan}
             <span class="task-title">${renderRichInlineText(task.title)}</span>
             ${projSpan}
+            ${descIndicator}
           </div>
           ${moveTodayBtn}
 
         </div>
-        ${descHtml}
       `;
 
       card.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
@@ -2387,17 +2406,24 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       card.onclick = (e) => {
         if (
           e.target.closest('.task-checkbox') ||
+          e.target.closest('.task-desc-subtask') ||
+          e.target.closest('.subtask-inline-checkbox') ||
+          e.target.closest('.btn-card-edit') ||
           e.target.closest('.edit-form-box') ||
           e.target.closest('.drag-handle-item') ||
           e.target.closest('.item-reorder-btns') ||
           e.target.closest('.btn-move-today') ||
           e.target.closest('a.inline-def-link')
         ) return;
-        renderEditView();
+        openTaskViewModal(task, reorderType, dayNumber);
       };
     }
 
     function renderEditView() {
+      openTaskEditModal(task, reorderType, dayNumber);
+    }
+
+    function _unusedInlineEditPlaceholder() {
       const fullTitle = task.project_id && !task.title.includes(task.project_id)
         ? `${task.title} #[${task.project_id}]`
         : task.title;
@@ -2419,10 +2445,15 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       const isCurrentlyDone = task.status === 'done' || task.is_done;
       const completedDateVal = task.completed_at || getTodayIsoDate();
 
+      const parsedDetails = parseTaskDescriptionLines(task.description);
+      const plainDescValue = parsedDetails.filter((i) => !i.isSubtask).map((i) => i.text).join('\n');
+      const initialSubtasks = parsedDetails.filter((i) => i.isSubtask);
+
       card.innerHTML = `
         <div class="edit-form-box">
           <input class="edit-input edit-task-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título de la tarea...">
-          <textarea class="edit-textarea edit-task-desc" rows="2" placeholder="Descripción / sub-viñetas (opcional)...">${escapeHtml(task.description || '')}</textarea>
+          <textarea class="edit-textarea edit-task-desc" rows="2" placeholder="Descripción (una o varias líneas, opcional)...">${escapeHtml(plainDescValue)}</textarea>
+          <div class="edit-subtasks-editor"></div>
           <div class="edit-actions-row">
             <div class="edit-actions-left">
               <select class="edit-select edit-task-target">
@@ -2455,8 +2486,10 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
 
       const inputTitle = card.querySelector('.edit-task-title');
       const inputDesc = card.querySelector('.edit-task-desc');
+      const subtasksEditor = createSubtasksEditor(card.querySelector('.edit-subtasks-editor'), initialSubtasks);
       const selectTarget = card.querySelector('.edit-task-target');
       const selectAssoc = card.querySelector('.edit-task-assoc');
+      attachQuickProjectCreate(selectAssoc, 'assoc');
       const selectTtl = card.querySelector('.edit-task-ttl');
       const selectStatus = card.querySelector('.edit-task-status');
       const dateWrap = card.querySelector('.edit-date-wrap');
@@ -2495,7 +2528,7 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
             body: JSON.stringify({
               vault: state.currentVault,
               title: newTitle,
-              description: inputDesc.value.trim() || null,
+              description: combineDescriptionAndSubtasks(inputDesc.value, subtasksEditor.getLines()),
               target: selectTarget.value,
               status: selectStatus.value,
               topic_id: assoc.topic_id,
@@ -2576,28 +2609,35 @@ function renderNotesList(notes) {
 
     function renderNormalView() {
       const bulletsHtml = (note.content || [])
-        .map((b) => `<li class="note-bullet">${escapeHtml(b)}</li>`)
+        .map((b) => `<li class="note-bullet">${renderRichInlineText(b)}</li>`)
         .join('');
 
       card.innerHTML = `
         <div class="note-header" style="display:flex; align-items:center; justify-content:space-between;">
           <div style="display:flex; align-items:center; gap:8px;">
             <span class="drag-handle-item" draggable="true" title="Arrastrar para mover">⋮⋮</span>
-            <span>📌 ${escapeHtml(note.title || 'Nota')}</span>
+            <span>${escapeHtml(note.title || 'Nota')}</span>
             ${note.project_id ? `<span class="task-project-tag">${escapeHtml(note.project_id)}</span>` : ''}
           </div>
-
         </div>
         ${bulletsHtml ? `<ul>${bulletsHtml}</ul>` : ''}
       `;
 
       card.onclick = (e) => {
-        if (e.target.closest('.edit-form-box') || e.target.closest('.drag-handle-item')) return;
-        renderEditView();
+        if (
+          e.target.closest('.edit-form-box') ||
+          e.target.closest('.drag-handle-item') ||
+          e.target.closest('a.inline-def-link')
+        ) return;
+        openNoteViewModal(note);
       };
     }
 
     function renderEditView() {
+      openNoteEditModal(note);
+    }
+
+    function _unusedNoteEditPlaceholder() {
       const fullTitle = note.project_id && note.title && !note.title.includes(note.project_id)
         ? `${note.title} #[${note.project_id}]`
         : (note.title || '');
@@ -2718,17 +2758,26 @@ function parseDefinitionDisplay(def) {
   } else if (raw.includes('🤖') || raw.includes('🧠') || raw.includes('🥑')) {
     icon = '🤖';
     badgeType = 'ai';
-    code = raw.replace(/[🤖🧠🥑]/g, '').trim();
-  } else if (def.type === 'jira' || /^[A-Za-z0-9]+-\d+$/i.test(code)) {
+    code = raw.replace(/[🤖🧠🥑]/gu, '').trim();
+  } else if (/^[A-Za-z0-9]+-\d+$/i.test(code)) {
     icon = '🎫';
     badgeType = 'jira';
+  } else {
+    const mEmoji = raw.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.*)$/u);
+    if (mEmoji && mEmoji[2]) {
+      icon = mEmoji[1];
+      code = mEmoji[2].trim();
+    }
   }
 
   let title = (def.title || '').trim();
   if (title.startsWith('[') && title.endsWith(']')) {
     title = title.slice(1, -1).trim();
   }
-  title = title.replace(/[🎫📊🤖🧠🥑]/g, '').trim();
+  title = title.replace(/[🎫📊🤖🧠🥑]/gu, '').trim();
+  if (icon && icon !== '🔗' && title.startsWith(icon)) {
+    title = title.slice(icon.length).trim();
+  }
 
   const showTitle = Boolean(title && title.toLowerCase() !== code.toLowerCase());
 
@@ -2913,7 +2962,6 @@ function renderTopicsList(topics) {
       card.innerHTML = `
         <div class="topic-main-info" style="display:flex; align-items:center; gap:8px; width:100%;">
           <span class="drag-handle-item" draggable="true" title="Arrastrar para mover">⋮⋮</span>
-          <span>🎯</span>
           <span class="topic-title">${escapeHtml(topic.title)}</span>
           ${projTag}
 
@@ -2951,6 +2999,7 @@ function renderTopicsList(topics) {
 
       const inputTitle = card.querySelector('.edit-topic-title');
       const selectProject = card.querySelector('.edit-topic-project');
+      attachQuickProjectCreate(selectProject, 'project');
       const btnSave = card.querySelector('.btn-save-topic');
       const btnCancel = card.querySelector('.btn-cancel-topic');
       const btnDelete = card.querySelector('.btn-delete-topic');
@@ -3053,6 +3102,666 @@ function closeModal() {
     el.appModalOverlay.classList.remove('vs-settings-overlay');
     el.appModalOverlay.style.display = 'none';
   }
+}
+
+const EDIT_ICON_SVG = `<svg class="icon-edit-square" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>`;
+
+function combineDescriptionAndSubtasks(descText, subtaskLines) {
+  const cleanDesc = (descText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  const subs = Array.isArray(subtaskLines) ? subtaskLines.filter((l) => l.trim().length > 0) : [];
+  const combined = [...cleanDesc, ...subs];
+  return combined.length > 0 ? combined.join('\n') : null;
+}
+
+function createSubtasksEditor(containerEl, initialSubtasks = []) {
+  if (!containerEl) return { getLines: () => [] };
+  containerEl.innerHTML = `
+    <div class="subtasks-editor-header">
+      <span class="subtasks-editor-label">Subtareas</span>
+      <button type="button" class="btn-add-subtask-plus" title="Añadir subtarea">+</button>
+    </div>
+    <div class="subtasks-editor-rows"></div>
+  `;
+  const rowsEl = containerEl.querySelector('.subtasks-editor-rows');
+  const btnAdd = containerEl.querySelector('.btn-add-subtask-plus');
+
+  const addRow = (text = '', done = false, focusInput = false) => {
+    const row = document.createElement('div');
+    row.className = 'subtask-editor-row';
+    row.innerHTML = `
+      <input type="checkbox" class="subtask-editor-chk" ${done ? 'checked' : ''} title="Marcar completada">
+      <input type="text" class="edit-input subtask-editor-input" value="${escapeHtml(text)}" placeholder="Paso o subtarea...">
+      <button type="button" class="btn-remove-subtask" title="Quitar subtarea">✕</button>
+    `;
+    const input = row.querySelector('.subtask-editor-input');
+    row.querySelector('.btn-remove-subtask').addEventListener('click', (e) => {
+      e.stopPropagation();
+      row.remove();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        addRow('', false, true);
+      }
+    });
+    rowsEl.appendChild(row);
+    if (focusInput) input.focus();
+  };
+
+  (initialSubtasks || []).forEach((s) => addRow(s.text || '', Boolean(s.done), false));
+  btnAdd.addEventListener('click', (e) => {
+    e.stopPropagation();
+    addRow('', false, true);
+  });
+
+  return {
+    getLines: () => {
+      const lines = [];
+      rowsEl.querySelectorAll('.subtask-editor-row').forEach((row) => {
+        const txt = (row.querySelector('.subtask-editor-input')?.value || '').trim();
+        if (!txt) return;
+        const done = Boolean(row.querySelector('.subtask-editor-chk')?.checked);
+        lines.push(`[${done ? 'x' : ' '}] ${txt.replace(/^\[[ xX]\]\s*/, '')}`);
+      });
+      return lines;
+    }
+  };
+}
+
+function createInlineDefCreator(containerEl, titleInput) {
+  if (!containerEl) return { ensurePendingDefinition: async () => {} };
+  containerEl.innerHTML = `
+    <div class="subtasks-editor-header">
+      <span class="subtasks-editor-label">Definición / enlace</span>
+      <button type="button" class="btn-add-subtask-plus btn-toggle-inline-def" title="Crear y vincular definición">+</button>
+    </div>
+    <div class="inline-def-box hidden">
+      <div class="inline-def-inputs">
+        <input type="text" class="edit-input inline-def-code" placeholder="Código o Ticket (ej: [🎫EXP-123] o 📂DOCS)" autocomplete="off">
+        <input type="text" class="edit-input inline-def-url" placeholder="URL (https://...)" autocomplete="off">
+      </div>
+      <div class="inline-def-actions">
+        <button type="button" class="btn-edit-save btn-save-inline-def">Añadir al título ✓</button>
+      </div>
+    </div>
+  `;
+
+  const toggleBtn = containerEl.querySelector('.btn-toggle-inline-def');
+  const box = containerEl.querySelector('.inline-def-box');
+  const codeInput = containerEl.querySelector('.inline-def-code');
+  const urlInput = containerEl.querySelector('.inline-def-url');
+  const saveBtn = containerEl.querySelector('.btn-save-inline-def');
+
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = box.classList.toggle('hidden');
+    toggleBtn.textContent = isHidden ? '+' : '−';
+    if (!isHidden) codeInput.focus();
+  });
+
+  if (urlInput && codeInput) {
+    urlInput.addEventListener('input', () => {
+      const ticket = extractJiraTicketFromUrl(urlInput.value.trim());
+      if (ticket) {
+        const curCode = codeInput.value.trim();
+        if (!curCode || curCode.startsWith('[🎫') || !curCode.includes('[')) {
+          codeInput.value = `[🎫${ticket}]`;
+        }
+      }
+    });
+  }
+
+  const createAndLinkDef = async (silentIfEmpty = false) => {
+    let code = (codeInput.value || '').trim();
+    const url = (urlInput.value || '').trim();
+    if (!code && !url) {
+      if (!silentIfEmpty) codeInput.focus();
+      return null;
+    }
+    if (!code && url) {
+      const ticketFromUrl = extractJiraTicketFromUrl(url);
+      if (ticketFromUrl) code = `[🎫${ticketFromUrl}]`;
+    }
+    if (!code) {
+      if (!silentIfEmpty) showToast('Indica el código o ticket de la definición', 'error');
+      return null;
+    }
+    if (!code.startsWith('[') || !code.endsWith(']')) {
+      const ticketInCode = extractJiraTicketFromUrl(code);
+      if (ticketInCode) {
+        code = `[🎫${ticketInCode}]`;
+      } else {
+        const cleanTicket = code.replace(/[\[\]🎫]/g, '').trim();
+        code = /^[A-Za-z][A-Za-z0-9_]*-\d+$/i.test(cleanTicket)
+          ? `[🎫${cleanTicket.toUpperCase()}]`
+          : `[${code.replace(/^\[|\]$/g, '').trim()}]`;
+      }
+    }
+
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch('/api/definitions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          id: code,
+          code,
+          url,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (!res.ok) throw new Error('No se pudo crear la definición');
+      const data = await res.json();
+      const createdId = (data.definition && data.definition.id) || code;
+      if (state.hubData && Array.isArray(state.hubData.definitions)) {
+        if (!state.hubData.definitions.some((d) => d.id === createdId)) {
+          state.hubData.definitions.push({ id: createdId, url: (data.definition && data.definition.url) || url, title: createdId });
+        }
+      }
+      if (titleInput && !titleInput.value.includes(createdId)) {
+        const cur = titleInput.value.trim();
+        titleInput.value = cur ? `${cur} ${createdId}` : createdId;
+      }
+      codeInput.value = '';
+      urlInput.value = '';
+      box.classList.add('hidden');
+      toggleBtn.textContent = '+';
+      if (!silentIfEmpty) showToast(`Definición ${createdId} creada y vinculada`, 'success');
+      return createdId;
+    } catch (err) {
+      console.error('Error creando definición inline:', err);
+      showToast('Error al crear la definición', 'error');
+      return null;
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+
+  saveBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    createAndLinkDef(false);
+  });
+
+  [codeInput, urlInput].forEach((inp) => {
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        createAndLinkDef(false);
+      }
+    });
+  });
+
+  return {
+    ensurePendingDefinition: () => createAndLinkDef(true)
+  };
+}
+
+function parseTaskDescriptionLines(description) {
+  if (!description) return [];
+  const rawLines = String(description).split('\n');
+  const items = [];
+  rawLines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+    const mSub = trimmed.match(/^\[([ xX])\]\s*(.*)$/);
+    if (mSub) {
+      items.push({
+        isSubtask: true,
+        done: mSub[1].toLowerCase() === 'x',
+        text: mSub[2],
+        lineIndex: idx
+      });
+    } else {
+      items.push({
+        isSubtask: false,
+        text: trimmed,
+        lineIndex: idx
+      });
+    }
+  });
+  return items;
+}
+
+async function saveTaskDescription(task, newDescription) {
+  const res = await fetch(`/api/tasks/${task.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      vault: state.currentVault,
+      description: newDescription,
+      year: state.activeYear,
+      week: state.activeWeekNumber
+    })
+  });
+  if (!res.ok) throw new Error('No se pudo actualizar la descripción de la tarea');
+  task.description = newDescription;
+  await loadHub();
+}
+
+async function toggleTaskSubtaskLine(task, lineIndex, checked) {
+  const rawLines = String(task.description || '').split('\n');
+  if (lineIndex < 0 || lineIndex >= rawLines.length) return;
+  const trimmed = rawLines[lineIndex].trim();
+  const mSub = trimmed.match(/^\[([ xX])\]\s*(.*)$/);
+  if (!mSub) return;
+  rawLines[lineIndex] = `[${checked ? 'x' : ' '}] ${mSub[2]}`;
+  const newDesc = rawLines.join('\n');
+  try {
+    await saveTaskDescription(task, newDesc);
+  } catch (err) {
+    console.error('Error al actualizar subtarea:', err);
+    showToast('Error al actualizar la subtarea', 'error');
+  }
+}
+
+function openTaskViewModal(task, reorderType = null, dayNumber = null) {
+  const statusMap = {
+    done: { label: '✅ Hecha', cls: 'done' },
+    cancelled: { label: '🚫 Cancelada', cls: 'cancelled' },
+    pending: { label: '⏳ Pendiente', cls: 'pending' }
+  };
+  const st = statusMap[task.status] || (task.is_done ? statusMap.done : (task.is_cancelled ? statusMap.cancelled : statusMap.pending));
+
+  const renderModalContent = () => {
+    const items = parseTaskDescriptionLines(task.description);
+    const subtasks = items.filter((i) => i.isSubtask);
+    const notes = items.filter((i) => !i.isSubtask);
+    const doneCount = subtasks.filter((s) => s.done).length;
+
+    const subtasksHtml = subtasks.length > 0
+      ? `
+        <div class="detail-section">
+          <div class="detail-section-title">Subtareas (${doneCount}/${subtasks.length})</div>
+          <div class="detail-subtasks-list">
+            ${subtasks.map((s) => `
+              <label class="detail-subtask-item ${s.done ? 'done' : ''}">
+                <input type="checkbox" class="detail-subtask-chk" data-line="${s.lineIndex}" ${s.done ? 'checked' : ''}>
+                <span>${renderRichInlineText(s.text)}</span>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+    const notesHtml = notes.length > 0
+      ? `
+        <div class="detail-section">
+          <div class="detail-section-title">Descripción</div>
+          <div class="detail-desc-lines">
+            ${notes.map((n) => `<div class="detail-desc-line">${renderRichInlineText(n.text)}</div>`).join('')}
+          </div>
+        </div>
+      `
+      : (subtasks.length === 0 ? `<div class="detail-empty">Esta tarea no tiene descripción ni subtareas todavía.</div>` : '');
+
+    const html = `
+      <div class="detail-view-panel">
+        <div class="detail-meta-row">
+          <span class="detail-status-pill ${st.cls}">${st.label}</span>
+          ${task.project_id ? `<span class="task-project-tag">${escapeHtml(task.project_id)}</span>` : ''}
+          <button type="button" id="btnDetailEditTask" class="btn-detail-edit-subtle" title="Editar tarea">${EDIT_ICON_SVG}</button>
+        </div>
+        <div class="detail-main-title">${task.premoji ? `<span class="task-premoji">${task.premoji}</span> ` : ''}${renderRichInlineText(task.title)}</div>
+        ${notesHtml}
+        ${subtasksHtml}
+        <div class="detail-add-subtask-row">
+          <input type="text" id="detailNewSubtaskInput" class="edit-input" placeholder="Nueva subtarea..." autocomplete="off">
+          <button type="button" id="btnDetailAddSubtask" class="btn-add-subtask-plus" title="Añadir subtarea">+</button>
+        </div>
+      </div>
+    `;
+
+    openModal('Detalle de Tarea', html);
+
+    if (!el.modalBody) return;
+    el.modalBody.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
+      linkEl.addEventListener('click', (e) => {
+        e.preventDefault();
+        openExternalUrl(linkEl.href);
+      });
+    });
+
+    el.modalBody.querySelectorAll('.detail-subtask-chk').forEach((chk) => {
+      chk.addEventListener('change', async () => {
+        const lineIdx = Number(chk.dataset.line);
+        await toggleTaskSubtaskLine(task, lineIdx, chk.checked);
+        renderModalContent();
+      });
+    });
+
+    const btnEdit = document.getElementById('btnDetailEditTask');
+    if (btnEdit) {
+      btnEdit.addEventListener('click', () => {
+        openTaskEditModal(task, reorderType, dayNumber);
+      });
+    }
+
+    const inputNewSub = document.getElementById('detailNewSubtaskInput');
+    const btnAddSub = document.getElementById('btnDetailAddSubtask');
+    const addSubtask = async () => {
+      const txt = (inputNewSub?.value || '').trim();
+      if (!txt) {
+        if (inputNewSub) inputNewSub.focus();
+        return;
+      }
+      if (btnAddSub) btnAddSub.disabled = true;
+      const newLine = `[ ] ${txt.replace(/^\[[ xX]\]\s*/, '')}`;
+      const newDesc = task.description && task.description.trim()
+        ? `${task.description.trimEnd()}\n${newLine}`
+        : newLine;
+      try {
+        await saveTaskDescription(task, newDesc);
+        renderModalContent();
+      } catch (err) {
+        console.error('Error al añadir subtarea:', err);
+        showToast('Error al añadir la subtarea', 'error');
+      } finally {
+        if (btnAddSub) btnAddSub.disabled = false;
+      }
+    };
+    if (btnAddSub) btnAddSub.addEventListener('click', addSubtask);
+    if (inputNewSub) {
+      inputNewSub.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addSubtask();
+        }
+      });
+    }
+  };
+
+  renderModalContent();
+}
+
+function openTaskEditModal(task, reorderType = null, dayNumber = null) {
+  const fullTitle = task.project_id && !task.title.includes(task.project_id)
+    ? `${task.title} #[${task.project_id}]`
+    : task.title;
+
+  const days = (state.hubData && state.hubData.days) ? state.hubData.days : [];
+  const topics = (state.hubData && Array.isArray(state.hubData.topics)) ? state.hubData.topics : [];
+  const projects = (state.hubData && Array.isArray(state.hubData.projects)) ? state.hubData.projects : [];
+  const effectiveIsWeek = reorderType === 'week_tasks' ? true : Boolean(task.is_week_task);
+  const effectiveDayNum = effectiveIsWeek ? null : (task.day_number || dayNumber || state.activeDayNumber || null);
+
+  let targetOpts = `<option value="week" ${effectiveIsWeek ? 'selected' : ''}>⏳ Tarea Semana</option>`;
+  days.forEach((d) => {
+    const isSel = (!effectiveIsWeek && effectiveDayNum === d.day_number);
+    targetOpts += `<option value="day:${d.day_number}" ${isSel ? 'selected' : ''}>${d.location_emoji || '📅'} Día ${d.day_number}</option>`;
+  });
+
+  const assocOpts = buildAssociationOptionsHtml(topics, projects, task.topic_id || null, task.project_id || null);
+  const ttlOpts = buildTtlOptionsHtml(task.rollover_ttl_weeks);
+  const isCurrentlyDone = task.status === 'done' || task.is_done;
+  const completedDateVal = task.completed_at || getTodayIsoDate();
+  const parsedDetails = parseTaskDescriptionLines(task.description);
+  const plainDescValue = parsedDetails.filter((i) => !i.isSubtask).map((i) => i.text).join('\n');
+  const initialSubtasks = parsedDetails.filter((i) => i.isSubtask);
+
+  openModal('Editar Tarea', `
+    <div class="edit-form-box">
+      <input class="edit-input edit-task-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título de la tarea...">
+      <textarea class="edit-textarea edit-task-desc" rows="3" placeholder="Descripción (una o varias líneas, opcional)...">${escapeHtml(plainDescValue)}</textarea>
+      <div class="edit-subtasks-editor"></div>
+      <div class="edit-actions-row">
+        <div class="edit-actions-left">
+          <select class="edit-select edit-task-target">${targetOpts}</select>
+          <select class="edit-select edit-task-assoc" title="Topic semanal o Proyecto">${assocOpts}</select>
+          <select class="edit-select edit-task-ttl" title="Caducidad en arrastre semanal">${ttlOpts}</select>
+          <select class="edit-select edit-task-status">
+            <option value="pending" ${task.status === 'pending' ? 'selected' : ''}>[ ] Pendiente</option>
+            <option value="done" ${task.status === 'done' ? 'selected' : ''}>[x] Hecha</option>
+            <option value="cancelled" ${task.status === 'cancelled' ? 'selected' : ''}>[~] Cancelada</option>
+          </select>
+          <label class="edit-date-wrap ${isCurrentlyDone ? '' : 'hidden'}">
+            <span class="edit-date-label">Resuelta:</span>
+            <input class="edit-input edit-date-input edit-task-completed-at" type="date" value="${escapeHtml(completedDateVal)}">
+          </label>
+        </div>
+        <div class="edit-actions-right">
+          <button class="btn-edit-save btn-save-task" type="button">Guardar ✓</button>
+          <button class="btn-edit-cancel btn-cancel-task" type="button">Cancelar ✕</button>
+          <button class="btn-edit-delete btn-delete-task" title="Eliminar tarea" type="button">🗑️</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  if (!el.modalBody) return;
+  const inputTitle = el.modalBody.querySelector('.edit-task-title');
+  const inputDesc = el.modalBody.querySelector('.edit-task-desc');
+  const subtasksEditor = createSubtasksEditor(el.modalBody.querySelector('.edit-subtasks-editor'), initialSubtasks);
+  const selectTarget = el.modalBody.querySelector('.edit-task-target');
+  const selectAssoc = el.modalBody.querySelector('.edit-task-assoc');
+  attachQuickProjectCreate(selectAssoc, 'assoc');
+  const selectTtl = el.modalBody.querySelector('.edit-task-ttl');
+  const selectStatus = el.modalBody.querySelector('.edit-task-status');
+  const dateWrap = el.modalBody.querySelector('.edit-date-wrap');
+  const inputCompletedAt = el.modalBody.querySelector('.edit-task-completed-at');
+  const btnSave = el.modalBody.querySelector('.btn-save-task');
+  const btnCancel = el.modalBody.querySelector('.btn-cancel-task');
+  const btnDelete = el.modalBody.querySelector('.btn-delete-task');
+
+  selectStatus.addEventListener('change', () => {
+    const showDate = selectStatus.value === 'done';
+    dateWrap.classList.toggle('hidden', !showDate);
+    if (showDate && !inputCompletedAt.value) {
+      inputCompletedAt.value = getTodayIsoDate();
+    }
+  });
+
+  attachDefinitionAutocomplete(inputTitle);
+  attachDefinitionAutocomplete(inputDesc);
+  setTimeout(() => inputTitle.focus(), 30);
+
+  async function saveTask() {
+    const newTitle = inputTitle.value.trim();
+    if (!newTitle) return;
+    const wasDone = task.is_done || task.status === 'done';
+    const nowDone = selectStatus.value === 'done';
+    if (!wasDone && nowDone) {
+      checkAndPlayTaskCompletion(task.id, selectTarget.value === 'week' ? 'week_tasks' : 'today_tasks');
+    }
+    const assoc = parseAssociationValue(selectAssoc.value);
+    btnSave.disabled = true;
+    try {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          title: newTitle,
+          description: combineDescriptionAndSubtasks(inputDesc.value, subtasksEditor.getLines()),
+          target: selectTarget.value,
+          status: selectStatus.value,
+          topic_id: assoc.topic_id,
+          project_id: assoc.project_id === null ? '' : assoc.project_id,
+          completed_at: nowDone ? (inputCompletedAt.value || getTodayIsoDate()) : null,
+          rollover_ttl_weeks: parseTtlValue(selectTtl.value),
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+      }
+    } catch (err) {
+      console.error('Error guardando tarea:', err);
+    } finally {
+      btnSave.disabled = false;
+    }
+  }
+
+  btnSave.addEventListener('click', saveTask);
+  btnCancel.addEventListener('click', () => openTaskViewModal(task, reorderType, dayNumber));
+  btnDelete.addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar la tarea "${task.title}"?`)) return;
+    btnDelete.disabled = true;
+    try {
+      const res = await fetch(`/api/tasks/${task.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+      }
+    } catch (err) {
+      console.error('Error eliminando tarea:', err);
+    } finally {
+      btnDelete.disabled = false;
+    }
+  });
+
+  inputTitle.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveTask(); }
+  });
+  inputDesc.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveTask(); }
+  });
+}
+
+function openNoteViewModal(note) {
+  const bullets = Array.isArray(note.content) ? note.content : [];
+  const bulletsHtml = bullets.length > 0
+    ? `<ul class="detail-note-bullets">${bullets.map((b) => `<li>${renderRichInlineText(b)}</li>`).join('')}</ul>`
+    : `<div class="detail-empty">Esta nota no tiene viñetas todavía.</div>`;
+
+  const html = `
+    <div class="detail-view-panel">
+      <div class="detail-meta-row">
+        ${note.project_id ? `<span class="task-project-tag">${escapeHtml(note.project_id)}</span>` : '<span></span>'}
+        <button type="button" id="btnDetailEditNote" class="btn-detail-edit-subtle" title="Editar nota">${EDIT_ICON_SVG}</button>
+      </div>
+      <div class="detail-main-title">${escapeHtml(note.title || 'Nota')}</div>
+      <div class="detail-section">
+        ${bulletsHtml}
+      </div>
+    </div>
+  `;
+
+  openModal('Detalle de Nota', html);
+
+  if (!el.modalBody) return;
+  el.modalBody.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
+    linkEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      openExternalUrl(linkEl.href);
+    });
+  });
+
+  const btnEdit = document.getElementById('btnDetailEditNote');
+  if (btnEdit) {
+    btnEdit.addEventListener('click', () => {
+      openNoteEditModal(note);
+    });
+  }
+}
+
+function openNoteEditModal(note) {
+  const fullTitle = note.project_id && note.title && !note.title.includes(note.project_id)
+    ? `${note.title} #[${note.project_id}]`
+    : (note.title || '');
+
+  openModal('Editar Nota', `
+    <div class="edit-form-box">
+      <input class="edit-input edit-note-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título de la nota (ej: Decisiones #[Proyecto])">
+      <textarea class="edit-textarea edit-note-content" rows="5" placeholder="Viñetas (una por línea)...">${escapeHtml((note.content || []).join('\n'))}</textarea>
+      <div class="edit-actions-row">
+        <div class="edit-actions-left"></div>
+        <div class="edit-actions-right">
+          <button class="btn-edit-save btn-save-note" type="button">Guardar ✓</button>
+          <button class="btn-edit-cancel btn-cancel-note" type="button">Cancelar ✕</button>
+          <button class="btn-edit-delete btn-delete-note" title="Eliminar nota" type="button">🗑️</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  if (!el.modalBody) return;
+  const inputTitle = el.modalBody.querySelector('.edit-note-title');
+  const inputContent = el.modalBody.querySelector('.edit-note-content');
+  const btnSave = el.modalBody.querySelector('.btn-save-note');
+  const btnCancel = el.modalBody.querySelector('.btn-cancel-note');
+  const btnDelete = el.modalBody.querySelector('.btn-delete-note');
+
+  attachDefinitionAutocomplete(inputTitle);
+  attachDefinitionAutocomplete(inputContent);
+  setTimeout(() => inputTitle.focus(), 30);
+
+  async function saveNote() {
+    const rawContent = inputContent.value.trim();
+    const bullets = rawContent ? rawContent.split('\n').map((l) => l.trim()).filter((l) => l.length > 0) : [];
+    btnSave.disabled = true;
+    try {
+      const res = await fetch(`/api/notes/${note.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          title: inputTitle.value.trim(),
+          content: bullets,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+      }
+    } catch (err) {
+      console.error('Error guardando nota:', err);
+    } finally {
+      btnSave.disabled = false;
+    }
+  }
+
+  btnSave.addEventListener('click', saveNote);
+  btnCancel.addEventListener('click', () => openNoteViewModal(note));
+  btnDelete.addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar la nota "${note.title || note.id}"?`)) return;
+    btnDelete.disabled = true;
+    try {
+      const res = await fetch(`/api/notes/${note.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+      }
+    } catch (err) {
+      console.error('Error eliminando nota:', err);
+    } finally {
+      btnDelete.disabled = false;
+    }
+  });
+
+  inputTitle.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveNote(); }
+  });
+  inputContent.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveNote(); }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -4067,6 +4776,7 @@ async function openBacklogManagerModal() {
     };
 
     document.getElementById('btnAddBacklogTask').addEventListener('click', submitBacklogTask);
+    attachQuickProjectCreate(document.getElementById('backlogNewProject'), 'project');
     document.getElementById('backlogNewTitle').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -5084,6 +5794,7 @@ function buildProjectOnlyOptionsHtml(projects, selectedProjectId = null) {
     const sel = selectedProjectId && selectedProjectId === p.id ? 'selected' : '';
     html += `<option value="${escapeHtml(p.id)}" ${sel}>📁 ${escapeHtml(label)}</option>`;
   });
+  html += '<option value="__new_project__">➕ Crear nuevo proyecto...</option>';
   return html;
 }
 
@@ -5114,7 +5825,61 @@ function buildAssociationOptionsHtml(topics, projects, selectedTopicId = null, s
     html += '</optgroup>';
   }
 
+  html += '<option value="__new_project__">➕ Crear nuevo proyecto...</option>';
   return html;
+}
+
+function attachQuickProjectCreate(selectEl, mode = 'assoc') {
+  if (!selectEl || selectEl._quickProjAttached) return;
+  selectEl._quickProjAttached = true;
+  let lastValidVal = selectEl.value || '';
+
+  selectEl.addEventListener('change', async () => {
+    if (selectEl.value !== '__new_project__') {
+      lastValidVal = selectEl.value;
+      return;
+    }
+
+    const rawName = window.prompt('Nombre o código del nuevo proyecto (ej: AWS_EVENT):');
+    const trimmed = (rawName || '').trim();
+    if (!trimmed) {
+      selectEl.value = lastValidVal;
+      return;
+    }
+
+    const projId = trimmed.toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || trimmed.toUpperCase();
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vault: state.currentVault, id: projId, name: trimmed })
+      });
+      if (res.ok) {
+        if (state.hubData && Array.isArray(state.hubData.projects)) {
+          if (!state.hubData.projects.some((p) => p.id === projId)) {
+            state.hubData.projects.push({ id: projId, name: trimmed });
+          }
+        }
+        const optVal = mode === 'assoc' ? `project:${projId}` : projId;
+        const label = trimmed !== projId ? `${projId} — ${trimmed}` : projId;
+        const opt = document.createElement('option');
+        opt.value = optVal;
+        opt.textContent = `📁 ${label}`;
+        const newOpt = selectEl.querySelector('option[value="__new_project__"]');
+        if (newOpt) selectEl.insertBefore(opt, newOpt);
+        else selectEl.appendChild(opt);
+        selectEl.value = optVal;
+        lastValidVal = optVal;
+        showToast(`Proyecto ${projId} creado`, 'success');
+      } else {
+        selectEl.value = lastValidVal;
+        showToast('No se pudo crear el proyecto', 'error');
+      }
+    } catch (err) {
+      selectEl.value = lastValidVal;
+      showToast('Error al crear proyecto', 'error');
+    }
+  });
 }
 
 function parseAssociationValue(val) {
@@ -5161,7 +5926,9 @@ async function openFabQuickCreateModal(actionType) {
     openModal(isWeek ? '⏳ Nueva Tarea de la Semana' : '📋 Nueva Tarea de Hoy', `
       <div class="edit-form-box">
         <input id="fabTaskTitle" class="edit-input" type="text" placeholder="Título... (ej: Reunión: Sync #[PROYECTO] o escribe [ )" autocomplete="off">
-        <textarea id="fabTaskDesc" class="edit-textarea" rows="3" placeholder="Descripción o sub-viñetas (opcional)... (Ctrl+Enter para guardar)"></textarea>
+        <textarea id="fabTaskDesc" class="edit-textarea" rows="3" placeholder="Descripción (una o varias líneas, opcional)... (Ctrl+Enter para guardar)"></textarea>
+        <div id="fabTaskSubtasksEditor" class="edit-subtasks-editor"></div>
+        <div id="fabTaskInlineDefCreator" class="edit-subtasks-editor"></div>
         <div class="edit-actions-row">
           <div class="edit-actions-left">
             <select id="fabTaskTarget" class="edit-select">${targetOpts}</select>
@@ -5183,8 +5950,11 @@ async function openFabQuickCreateModal(actionType) {
 
     const titleInput = document.getElementById('fabTaskTitle');
     const descInput = document.getElementById('fabTaskDesc');
+    const fabSubtasksEditor = createSubtasksEditor(document.getElementById('fabTaskSubtasksEditor'), []);
+    const fabInlineDefCreator = createInlineDefCreator(document.getElementById('fabTaskInlineDefCreator'), titleInput);
     const targetSelect = document.getElementById('fabTaskTarget');
     const assocSelect = document.getElementById('fabTaskAssoc');
+    attachQuickProjectCreate(assocSelect, 'assoc');
     const ttlSelect = document.getElementById('fabTaskTtl');
     const statusBtn = document.getElementById('fabTaskStatusBtn');
     const dateWrap = document.getElementById('fabTaskDateWrap');
@@ -5205,6 +5975,7 @@ async function openFabQuickCreateModal(actionType) {
     setTimeout(() => titleInput.focus(), 30);
 
     async function submitFabTask() {
+      await fabInlineDefCreator.ensurePendingDefinition();
       const title = titleInput.value.trim();
       if (!title) {
         titleInput.focus();
@@ -5219,7 +5990,7 @@ async function openFabQuickCreateModal(actionType) {
           body: JSON.stringify({
             vault: state.currentVault,
             title,
-            description: descInput.value.trim() || null,
+            description: combineDescriptionAndSubtasks(descInput.value, fabSubtasksEditor.getLines()),
             target: targetSelect.value,
             topic_id: assoc.topic_id,
             project_id: assoc.project_id,
@@ -5280,6 +6051,7 @@ async function openFabQuickCreateModal(actionType) {
 
     const titleInput = document.getElementById('fabTopicTitle');
     const projectSelect = document.getElementById('fabTopicProject');
+    attachQuickProjectCreate(projectSelect, 'project');
     const btnSave = document.getElementById('btnFabSaveTopic');
     const btnCancel = document.getElementById('btnFabCancel');
 
@@ -5352,6 +6124,7 @@ async function openFabQuickCreateModal(actionType) {
     const titleInput = document.getElementById('fabNoteTitle');
     const contentInput = document.getElementById('fabNoteContent');
     const assocSelect = document.getElementById('fabNoteAssoc');
+    attachQuickProjectCreate(assocSelect, 'assoc');
     const btnSave = document.getElementById('btnFabSaveNote');
     const btnCancel = document.getElementById('btnFabCancel');
 
