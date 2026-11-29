@@ -42,6 +42,8 @@ $StaticAssets = @(
     "style.css",
     "app.js",
     "github_adapter.js",
+    "js\task_utils.js",
+    "js\visual_settings.js",
     "sw.js",
     "manifest.webmanifest",
     "icon-192.svg",
@@ -257,7 +259,12 @@ try {
 
     try {
         foreach ($asset in $StaticAssets) {
-            Copy-Item -Path (Join-Path $StaticDir $asset) -Destination (Join-Path $TempStage $asset) -Force
+            $tempDest = Join-Path $TempStage $asset
+            $tempDestDir = Split-Path -Parent $tempDest
+            if (-not (Test-Path $tempDestDir)) {
+                New-Item -ItemType Directory -Path $tempDestDir -Force | Out-Null
+            }
+            Copy-Item -Path (Join-Path $StaticDir $asset) -Destination $tempDest -Force
         }
 
         # 5. Cambiar a gh-pages y sincronizar raíz limpia
@@ -269,8 +276,9 @@ try {
         # Eliminar solo archivos trackeados en gh-pages que no formen parte de los estáticos
         # (preserva archivos locales ignorados como .venv/ o vaults.yaml)
         $trackedFiles = git ls-files
+        $normalizedStaticAssets = $StaticAssets | ForEach-Object { $_ -replace '\\', '/' }
         foreach ($tracked in $trackedFiles) {
-            if ($StaticAssets -notcontains $tracked) {
+            if ($normalizedStaticAssets -notcontains ($tracked -replace '\\', '/')) {
                 $trackedPath = Join-Path $RepoRoot $tracked
                 if (Test-Path $trackedPath) {
                     Remove-Item -Path $trackedPath -Force
@@ -278,13 +286,24 @@ try {
             }
         }
 
+        $ghJsDir = Join-Path $RepoRoot "js"
+        if (Test-Path $ghJsDir) {
+            Remove-Item -Path $ghJsDir -Recurse -Force
+        }
+
         foreach ($asset in $StaticAssets) {
-            Copy-Item -Path (Join-Path $TempStage $asset) -Destination (Join-Path $RepoRoot $asset) -Force
+            $repoDest = Join-Path $RepoRoot $asset
+            $repoDestDir = Split-Path -Parent $repoDest
+            if (-not (Test-Path $repoDestDir)) {
+                New-Item -ItemType Directory -Path $repoDestDir -Force | Out-Null
+            }
+            Copy-Item -Path (Join-Path $TempStage $asset) -Destination $repoDest -Force
         }
 
         # Actualizar borrados de archivos trackeados y añadir solo los estáticos de la PWA
         git add -u
-        git add -- @StaticAssets
+        $gitAddAssets = $StaticAssets | ForEach-Object { $_ -replace '\\', '/' }
+        git add -- @gitAddAssets
         $staged = git status --porcelain
         if (-not $staged) {
             Write-Host "No hay cambios respecto a gh-pages." -ForegroundColor Yellow

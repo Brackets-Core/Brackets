@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""Mixin de planificación (recurrentes, proyectos, backlog e ideas) para BracketsWebService."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from generators.bitacora_renderer import BitacoraRenderer
+from managers.entity_manager import EntityManager
+from models.task_types import TaskTypeRegistry
+from utils.bitacora_parser import BitacoraMarkdownParser
+
+
+class PlanningServiceMixin:
+    """Operaciones de tareas recurrentes, proyectos, backlog e ideas."""
+
+    # -------------------------------------------------------------------------
+    # Tareas Recurrentes
+    # -------------------------------------------------------------------------
+    def list_recurring(self, vault_identifier: Optional[str] = None) -> Dict[str, Any]:
+        """Lista todas las tareas y reuniones recurrentes del vault."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        items = []
+        for r in mgr.list_recurring_tasks(active_only=False):
+            items.append({
+                "id": r.id,
+                "title": r.title,
+                "task_type": r.task_type,
+                "premoji": TaskTypeRegistry.get_premoji(r.task_type),
+                "recurrence_type": r.recurrence_type,
+                "days_of_week": r.days_of_week,
+                "interval_weeks": r.interval_weeks,
+                "base_week": r.base_week,
+                "day_of_week": r.day_of_week,
+                "project_id": r.project_id,
+                "active": r.active,
+                "description": r.description
+            })
+        return {"recurring_tasks": items}
+
+    def create_recurring(
+        self,
+        vault_identifier: Optional[str] = None,
+        title: str = "",
+        recurrence_type: str = "weekly_days",
+        days_of_week: Optional[List[int]] = None,
+        interval_weeks: int = 1,
+        day_of_week: int = 4,
+        project_id: Optional[str] = None,
+        task_type: Optional[str] = None,
+        description: Optional[str] = None,
+        year: Optional[int] = None,
+        week_number: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Crea una nueva tarea o reunión recurrente y la inyecta en la semana actual."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("El título de la tarea recurrente es obligatorio.")
+
+        detected_type, clean_title = TaskTypeRegistry.detect_task_type_and_clean_title(clean_title)
+        proj_tag, clean_title = BitacoraMarkdownParser.parse_project_tag(clean_title)
+        final_proj = project_id or proj_tag
+        if final_proj:
+            mgr.ensure_project(final_proj)
+
+        final_task_type = task_type if (task_type and task_type != "task") else (detected_type or "task")
+        now = datetime.now()
+        _, current_iso_week, _ = now.isocalendar()
+
+        rec = mgr.create_recurring_task(
+            title=clean_title,
+            recurrence_type=recurrence_type or "weekly_days",
+            days_of_week=[int(d) for d in (days_of_week or [])],
+            interval_weeks=int(interval_weeks or 1),
+            base_week=week_number or current_iso_week,
+            day_of_week=int(day_of_week if day_of_week is not None else 4),
+            project_id=final_proj,
+            task_type=final_task_type,
+            description=description
+        )
+
+        week = self._get_or_create_week(vault_path, mgr, year=year, week_number=week_number)
+        injected = mgr.apply_recurring_tasks(week)
+        mgr.save_week(week)
+        self._render_and_save_week_md(vault_path, week, mgr)
+
+        return {
+            "success": True,
+            "injected": injected,
+            "recurring_task": {
+                "id": rec.id,
+                "title": rec.title,
+                "task_type": rec.task_type,
+                "premoji": TaskTypeRegistry.get_premoji(rec.task_type),
+                "recurrence_type": rec.recurrence_type,
+                "days_of_week": rec.days_of_week,
+                "interval_weeks": rec.interval_weeks,
+                "day_of_week": rec.day_of_week,
+                "project_id": rec.project_id,
+                "active": rec.active
+            }
+        }
+
+    def toggle_recurring(self, vault_identifier: Optional[str] = None, recurring_id: str = "") -> Dict[str, Any]:
+        """Pausa o reactiva una tarea recurrente."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        rec = mgr.toggle_recurring_task(recurring_id)
+        if not rec:
+            raise ValueError(f"Tarea recurrente {recurring_id} no encontrada.")
+        return {"success": True, "id": rec.id, "active": rec.active}
+
+    def delete_recurring(self, vault_identifier: Optional[str] = None, recurring_id: str = "") -> Dict[str, Any]:
+        """Elimina una definición de tarea recurrente."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        deleted = mgr.delete_recurring_task(recurring_id)
+        if not deleted:
+            raise ValueError(f"Tarea recurrente {recurring_id} no encontrada.")
+        return {"success": True, "deleted": recurring_id}
+
+    def apply_recurring_to_week(
+        self,
+        vault_identifier: Optional[str] = None,
+        year: Optional[int] = None,
+        week_number: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Inyecta todas las tareas recurrentes activas que correspondan a la semana."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        week = self._get_or_create_week(vault_path, mgr, year=year, week_number=week_number)
+        self._sync_week_from_markdown_if_exists(vault_path, week, mgr)
+
+        injected = mgr.apply_recurring_tasks(week)
+        mgr.save_week(week)
+        self._render_and_save_week_md(vault_path, week, mgr)
+        return {"success": True, "injected": injected}
+
+    # -------------------------------------------------------------------------
+    # Proyectos, Backlog e Ideas
+    # -------------------------------------------------------------------------
+    def get_projects_overview(self, vault_identifier: Optional[str] = None) -> Dict[str, Any]:
+        """Obtiene las métricas consolidadas de todos los proyectos del vault."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        raw_metrics = mgr.get_all_projects_metrics()
+
+        order = {"active": 0, "inactive": 1, "resolved": 2}
+        projects_serialized = []
+        for pid, pdata in raw_metrics.get("projects", {}).items():
+            if not EntityManager.normalize_project_id(pid):
+                continue
+            proj_obj = pdata["project"]
+            norm_status = mgr.normalize_project_status(proj_obj.status)
+            stats = pdata["stats"]
+            projects_serialized.append({
+                "id": proj_obj.id,
+                "name": proj_obj.name,
+                "description": proj_obj.description,
+                "status": norm_status,
+                "stats": stats
+            })
+        projects_serialized.sort(key=lambda p: (order.get(p["status"], 9), p["id"]))
+
+        return {
+            "total_projects": raw_metrics.get("total_projects", 0),
+            "total_tasks": raw_metrics.get("total_tasks", 0),
+            "total_done": raw_metrics.get("total_done", 0),
+            "total_pending": raw_metrics.get("total_pending", 0),
+            "total_cancelled": raw_metrics.get("total_cancelled", 0),
+            "total_backlog": raw_metrics.get("total_backlog", 0),
+            "unassigned_backlog": raw_metrics.get("unassigned_backlog", 0),
+            "global_completion_rate": raw_metrics.get("global_completion_rate", 0.0),
+            "projects": projects_serialized
+        }
+
+    def create_project(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+        name: Optional[str] = None,
+        description: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Crea o actualiza un proyecto en el vault."""
+        if not project_id or not project_id.strip():
+            raise ValueError("El código del proyecto es obligatorio.")
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        proj = mgr.ensure_project(project_id=project_id, name=name, description=description)
+        if name and proj.name != name.strip():
+            proj.name = name.strip()
+        if description is not None:
+            proj.description = description.strip() if description.strip() else None
+        mgr.save_projects()
+        return {
+            "success": True,
+            "project": {
+                "id": proj.id,
+                "name": proj.name,
+                "description": proj.description,
+                "status": mgr.normalize_project_status(proj.status)
+            }
+        }
+
+    def update_project(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+        status: Optional[str] = None,
+        name: Optional[str] = None,
+        description: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Actualiza estado, nombre o descripción de un proyecto existente."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        pid = mgr.normalize_project_id(project_id)
+        if not pid or pid not in mgr.projects:
+            raise ValueError(f"Proyecto {project_id} no encontrado.")
+        proj = mgr.projects[pid]
+        if status is not None:
+            proj.status = mgr.normalize_project_status(status)
+        if name is not None and name.strip():
+            proj.name = name.strip()
+        if description is not None:
+            proj.description = description.strip() if description.strip() else None
+        mgr.save_projects()
+        return {
+            "success": True,
+            "project": {
+                "id": proj.id,
+                "name": proj.name,
+                "description": proj.description,
+                "status": proj.status
+            }
+        }
+
+    def get_backlog(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Devuelve las tareas pendientes en el Backlog (no asignadas a ninguna semana/día)."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        scheduled = mgr.get_scheduled_task_ids()
+        all_pending = mgr.list_backlog_tasks(project_id=project_id, pending_only=True)
+        unscheduled = [self._serialize_task(t) for t in all_pending if t.id not in scheduled]
+        return {
+            "backlog_tasks": unscheduled,
+            "count": len(unscheduled)
+        }
+
+    def create_backlog_task(
+        self,
+        vault_identifier: Optional[str] = None,
+        title: str = "",
+        project_id: Optional[str] = None,
+        description: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Crea una tarea directamente en el Backlog (sin semana ni día asignado)."""
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("El título de la tarea de backlog es obligatorio.")
+
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+
+        task_type, clean_title = TaskTypeRegistry.detect_task_type_and_clean_title(clean_title)
+        proj_tag, clean_title = BitacoraMarkdownParser.parse_project_tag(clean_title)
+        final_proj = project_id or proj_tag or "GENERAL"
+        mgr.ensure_project(final_proj)
+
+        task = mgr.create_task(
+            title=clean_title,
+            status="pending",
+            project_id=final_proj,
+            task_type=task_type or "task",
+            description=description
+        )
+
+        backlog_path = os.path.join(vault_path, "[📋PROJECTS]✅BackLog.md")
+        BitacoraRenderer.render_and_save_backlog(mgr, backlog_path, scheduled_task_ids=mgr.get_scheduled_task_ids())
+
+        return {"success": True, "task": self._serialize_task(task)}
+
+    def schedule_task_to_day(
+        self,
+        vault_identifier: Optional[str] = None,
+        task_id: str = "",
+        day_number: Optional[int] = None,
+        target: str = "day",  # "day" | "week"
+        year: Optional[int] = None,
+        week_number: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Agenda una tarea del Backlog o de Tareas de la Semana a un día concreto (o a la semana)."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        week = self._get_or_create_week(vault_path, mgr, year=year, week_number=week_number)
+        self._sync_week_from_markdown_if_exists(vault_path, week, mgr)
+
+        if task_id not in mgr.tasks:
+            raise ValueError(f"Tarea {task_id} no encontrada.")
+
+        if target == "week":
+            mgr.add_week_task(week, task_id)
+        else:
+            now = datetime.now()
+            target_day_num = int(day_number) if day_number is not None else now.day
+            if not any(d.day_number == target_day_num for d in week.days) and week.days:
+                target_day_num = week.days[0].day_number
+
+            if task_id in week.week_task_ids:
+                mgr.schedule_week_task_to_day(week, task_id, target_day_num)
+            else:
+                mgr.assign_task_to_day(task_id, week.year, week.week_number, target_day_num)
+
+            for d in week.days:
+                if d.day_number == target_day_num:
+                    mgr.sort_day_tasks_pending_first(d)
+                    break
+
+        mgr.save_week(week)
+        self._render_and_save_week_md(vault_path, week, mgr)
+
+        backlog_path = os.path.join(vault_path, "[📋PROJECTS]✅BackLog.md")
+        BitacoraRenderer.render_and_save_backlog(mgr, backlog_path, scheduled_task_ids=mgr.get_scheduled_task_ids())
+
+        return {"success": True, "task": self._serialize_task(mgr.tasks[task_id])}
+
+    def list_ideas(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Lista las ideas registradas en el vault."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        ideas = mgr.list_ideas(project_id=project_id)
+        return {
+            "ideas": [
+                {
+                    "id": i.id,
+                    "title": i.title,
+                    "content": i.content,
+                    "status": i.status,
+                    "project_id": i.project_id,
+                    "created_at": i.created_at
+                }
+                for i in ideas
+            ]
+        }
+
+    def create_idea(
+        self,
+        vault_identifier: Optional[str] = None,
+        title: str = "",
+        content: Any = None,
+        project_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Crea una nueva Idea y actualiza [🧩GENERAL]🧠Ideas.md."""
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("El título de la idea es obligatorio.")
+
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+
+        proj_tag, clean_title = BitacoraMarkdownParser.parse_project_tag(clean_title)
+        final_proj = project_id or proj_tag or "GENERAL"
+        mgr.ensure_project(final_proj)
+
+        if isinstance(content, str):
+            bullets = [line.strip().lstrip("-*•").strip() for line in content.splitlines() if line.strip()]
+        elif isinstance(content, list):
+            bullets = [str(line).strip().lstrip("-*•").strip() for line in content if str(line).strip()]
+        else:
+            bullets = []
+
+        idea = mgr.create_idea(title=clean_title, content=bullets, project_id=final_proj)
+        ideas_path = os.path.join(vault_path, "[🧩GENERAL]🧠Ideas.md")
+        BitacoraRenderer.render_and_save_ideas(mgr, ideas_path)
+
+        return {
+            "success": True,
+            "idea": {
+                "id": idea.id,
+                "title": idea.title,
+                "content": idea.content,
+                "status": idea.status,
+                "project_id": idea.project_id
+            }
+        }
+
+    def update_idea_status(
+        self,
+        vault_identifier: Optional[str] = None,
+        idea_id: str = "",
+        status: str = "evaluating"
+    ) -> Dict[str, Any]:
+        """Cambia el estado de una idea ('evaluating', 'accepted', 'discarded') y sincroniza el Markdown."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        idea = mgr.update_idea_status(idea_id, status)
+        if not idea:
+            raise ValueError(f"Idea {idea_id} no encontrada.")
+
+        ideas_path = os.path.join(vault_path, "[🧩GENERAL]🧠Ideas.md")
+        BitacoraRenderer.render_and_save_ideas(mgr, ideas_path)
+        return {
+            "success": True,
+            "idea": {
+                "id": idea.id,
+                "title": idea.title,
+                "status": idea.status,
+                "project_id": idea.project_id
+            }
+        }

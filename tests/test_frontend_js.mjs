@@ -19,10 +19,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-const APP_JS_PATH = path.join(ROOT_DIR, 'web', 'static', 'app.js');
+const TASK_UTILS_JS_PATH = path.join(ROOT_DIR, 'web', 'static', 'js', 'task_utils.js');
 const GITHUB_ADAPTER_JS_PATH = path.join(ROOT_DIR, 'web', 'static', 'github_adapter.js');
 
-const appJsSource = fs.readFileSync(APP_JS_PATH, 'utf8');
+const taskUtilsSource = fs.readFileSync(TASK_UTILS_JS_PATH, 'utf8');
 const githubAdapterSource = fs.readFileSync(GITHUB_ADAPTER_JS_PATH, 'utf8');
 
 /**
@@ -56,10 +56,9 @@ function extractFunctionSource(source, fnName) {
   throw new Error(`Could not find closing brace for function "${fnName}"`);
 }
 
-function loadAppHelpers(names) {
-  const extracted = names.map((name) => extractFunctionSource(appJsSource, name)).join('\n\n');
-  const script = `(function () {\n'use strict';\n${extracted}\nreturn { ${names.join(', ')} };\n})()`;
-  return vm.runInThisContext(script, { filename: 'app.js (extracted helpers)' });
+function loadTaskUtilsHelpers() {
+  const script = `(function () {\n'use strict';\n${taskUtilsSource}\nreturn {\n  escapeHtml,\n  isTicketFormat,\n  normalizeSearchStr,\n  extractJiraTicketFromUrl,\n  parseDefinitionDisplay,\n  EDIT_ICON_SVG,\n  combineDescriptionAndSubtasks,\n  parseTaskDescriptionLines,\n  isProjectSelectable,\n  createSubtasksEditor,\n  createInlineDefCreator\n};\n})()`;
+  return vm.runInThisContext(script, { filename: 'web/static/js/task_utils.js' });
 }
 
 function loadGitHubAdapter() {
@@ -121,12 +120,7 @@ const {
   parseTaskDescriptionLines,
   combineDescriptionAndSubtasks,
   isProjectSelectable
-} = loadAppHelpers([
-  'parseDefinitionDisplay',
-  'parseTaskDescriptionLines',
-  'combineDescriptionAndSubtasks',
-  'isProjectSelectable'
-]);
+} = loadTaskUtilsHelpers();
 
 const { BitacoraMarkdownCodec, parseRecurringTasksYaml } = loadGitHubAdapter();
 
