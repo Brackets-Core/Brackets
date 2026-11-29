@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from datetime import datetime
-from typing import Optional, List, Dict, Tuple, Any
+from typing import Optional, List, Dict, Tuple, Any, Set
 
 from models.entities import Task, Note, Idea, WeekSchedule, DaySchedule
 from managers.entity_manager import EntityManager
@@ -187,8 +187,9 @@ class MarkdownSyncService:
                 desc = None
 
             proj_id, _ = BitacoraMarkdownParser.parse_project_tag(title)
-            if proj_id:
-                self.manager.ensure_project(proj_id)
+            norm_proj = EntityManager.normalize_project_id(proj_id)
+            if norm_proj:
+                self.manager.ensure_project(norm_proj)
 
             matched_task = None
             for t in current_tasks:
@@ -206,8 +207,8 @@ class MarkdownSyncService:
                     break
 
             if matched_task:
-                if proj_id and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                    matched_task.project_id = proj_id
+                if norm_proj and EntityManager.normalize_project_id(matched_task.project_id) is None:
+                    matched_task.project_id = norm_proj
 
                 if matched_task.title != title and TaskTypeRegistry.detect_task_type_and_clean_title(matched_task.title)[1] == title:
                     matched_task.title = title
@@ -409,6 +410,103 @@ class MarkdownSyncService:
 
         return None
 
+    def _reconcile_single_day_task(
+        self,
+        *,
+        target_day: DaySchedule,
+        week: WeekSchedule,
+        day_num: int,
+        title: str,
+        target_status: str,
+        year: int,
+        week_num: int,
+        today_str: str,
+        task_types_by_day_title: Dict[Tuple[int, str], str],
+        descriptions_by_day_title: Dict[Tuple[int, str], Optional[str]],
+        claimed_ids: Set[str],
+    ) -> Task:
+        """Reconcilia una única tarea diaria (pending, done o cancelled) contra EntityManager."""
+        from models.task_types import TaskTypeRegistry
+
+        clean_target = title.replace("~~", "").strip()
+        proj_tag, clean_no_proj = BitacoraMarkdownParser.parse_project_tag(clean_target)
+        norm_proj = EntityManager.normalize_project_id(proj_tag)
+        if norm_proj:
+            self.manager.ensure_project(norm_proj)
+
+        detected_type = (
+            task_types_by_day_title.get((day_num, title))
+            or task_types_by_day_title.get((day_num, clean_target))
+            or "task"
+        )
+        desc_val = (
+            descriptions_by_day_title.get((day_num, title))
+            or descriptions_by_day_title.get((day_num, clean_target))
+        )
+        matched_task = self._find_task_for_day(target_day, week, title, claimed_ids=claimed_ids)
+
+        if not matched_task:
+            rec_info = next(
+                (
+                    r for r in self.manager.list_recurring_tasks()
+                    if r.title == title or r.title == clean_target or r.title == clean_no_proj
+                ),
+                None,
+            )
+            rec_type = rec_info.task_type if rec_info else None
+            final_task_type = detected_type if detected_type != "task" else (rec_type or "task")
+            matched_task = self.manager.create_task(
+                title=title,
+                project_id=norm_proj or (rec_info.project_id if rec_info else None),
+                year=year,
+                week_num=week_num,
+                day_number=day_num,
+                recurring_id=rec_info.id if rec_info else None,
+                task_type=final_task_type,
+                status=target_status,
+                description=desc_val,
+                completed_at=today_str if target_status == "done" else None,
+            )
+        else:
+            if desc_val is not None:
+                matched_task.description = desc_val
+            if norm_proj and EntityManager.normalize_project_id(matched_task.project_id) is None:
+                matched_task.project_id = norm_proj
+            if "~~" in matched_task.title:
+                matched_task.title = title
+            if matched_task.title != title and TaskTypeRegistry.detect_task_type_and_clean_title(matched_task.title)[1] == title:
+                matched_task.title = title
+            if detected_type != "task":
+                matched_task.task_type = detected_type
+
+            if target_status == "pending":
+                if matched_task.is_done or matched_task.is_cancelled:
+                    matched_task.status = "pending"
+                    matched_task.completed_at = None
+            elif target_status == "done":
+                matched_task.status = "done"
+                if not matched_task.completed_at:
+                    matched_task.completed_at = today_str
+            elif target_status == "cancelled":
+                if matched_task.status != "cancelled":
+                    matched_task.status = "cancelled"
+                    matched_task.completed_at = None
+                    try:
+                        log4brackets.log_task_cancelled(matched_task.id, matched_task.project_id, matched_task.title)
+                    except Exception:
+                        pass
+
+            if matched_task.recurring_id and matched_task.recurring_id in self.manager.recurring_tasks:
+                rec = self.manager.recurring_tasks[matched_task.recurring_id]
+                if rec.task_type != "task" and detected_type == "task":
+                    matched_task.task_type = rec.task_type
+                rec_proj = EntityManager.normalize_project_id(rec.project_id)
+                if rec_proj and EntityManager.normalize_project_id(matched_task.project_id) is None:
+                    matched_task.project_id = rec_proj
+
+        claimed_ids.add(matched_task.id)
+        return matched_task
+
     def _reconcile_all_days(
         self,
         week: WeekSchedule,
@@ -448,8 +546,8 @@ class MarkdownSyncService:
         pending_by_day: Dict[int, List[str]] = {d_num: [] for d_num in ordered_day_numbers}
         done_by_day: Dict[int, List[str]] = {d_num: [] for d_num in ordered_day_numbers}
         cancelled_by_day: Dict[int, List[str]] = {d_num: [] for d_num in ordered_day_numbers}
-        task_types_by_title: Dict[str, str] = {}
-        descriptions_by_title: Dict[str, Optional[str]] = {}
+        task_types_by_day_title: Dict[Tuple[int, str], str] = {}
+        descriptions_by_day_title: Dict[Tuple[int, str], Optional[str]] = {}
 
         for day_num in ordered_day_numbers:
             tuples = days_dict.get(day_num, [])
@@ -467,9 +565,9 @@ class MarkdownSyncService:
                 if not clean_title:
                     continue
                 if desc is not None:
-                    descriptions_by_title[clean_title] = desc
+                    descriptions_by_day_title[(day_num, clean_title)] = desc
                 if t_type and t_type != "task":
-                    task_types_by_title[clean_title] = t_type
+                    task_types_by_day_title[(day_num, clean_title)] = t_type
 
                 if status == "done":
                     done_by_day[day_num].append(clean_title)
@@ -515,184 +613,36 @@ class MarkdownSyncService:
         new_day_task_ids: Dict[int, List[str]] = {d_num: [] for d_num in ordered_day_numbers}
         claimed_ids: Set[str] = set()
 
-        # 1. Reconciliar tareas PENDIENTES ([ ]) día por día
-        for day_num in ordered_day_numbers:
-            target_day = day_by_number.get(day_num)
-            if not target_day:
-                continue
-            for title in pending_by_day[day_num]:
-                if title in done_by_day[day_num] or title in cancelled_by_day[day_num]:
+        # 1-3. Reconciliar tareas PENDIENTES ([ ]), COMPLETADAS ([x]) y CANCELADAS (~~...~~) día por día
+        status_buckets = (
+            ("pending", pending_by_day),
+            ("done", done_by_day),
+            ("cancelled", cancelled_by_day),
+        )
+        for target_status, titles_by_day in status_buckets:
+            for day_num in ordered_day_numbers:
+                target_day = day_by_number.get(day_num)
+                if not target_day:
                     continue
-
-                clean_target = title.replace("~~", "").strip()
-                proj_tag, _ = BitacoraMarkdownParser.parse_project_tag(clean_target)
-                if proj_tag:
-                    self.manager.ensure_project(proj_tag)
-
-                detected_type = task_types_by_title.get(title, "task")
-                matched_task = self._find_task_for_day(target_day, week, title, claimed_ids=claimed_ids)
-                if not matched_task:
-                    rec_info = next(
-                        (r for r in self.manager.list_recurring_tasks() if r.title == title or r.title == clean_target),
-                        None
-                    )
-                    rec_type = rec_info.task_type if rec_info else None
-                    final_task_type = detected_type if detected_type != "task" else (rec_type or "task")
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    matched_task = self.manager.create_task(
+                for title in titles_by_day[day_num]:
+                    if target_status == "pending" and (
+                        title in done_by_day[day_num] or title in cancelled_by_day[day_num]
+                    ):
+                        continue
+                    matched_task = self._reconcile_single_day_task(
+                        target_day=target_day,
+                        week=week,
+                        day_num=day_num,
                         title=title,
-                        project_id=proj_tag or (rec_info.project_id if rec_info else None),
+                        target_status=target_status,
                         year=year,
                         week_num=week_num,
-                        day_number=day_num,
-                        recurring_id=rec_info.id if rec_info else None,
-                        task_type=final_task_type,
-                        status="pending",
-                        description=desc_val
+                        today_str=today_str,
+                        task_types_by_day_title=task_types_by_day_title,
+                        descriptions_by_day_title=descriptions_by_day_title,
+                        claimed_ids=claimed_ids,
                     )
-                else:
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    if desc_val is not None:
-                        matched_task.description = desc_val
-                    if proj_tag and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                        matched_task.project_id = proj_tag
-                    if "~~" in matched_task.title:
-                        matched_task.title = title
-                    if matched_task.title != title and TaskTypeRegistry.detect_task_type_and_clean_title(matched_task.title)[1] == title:
-                        matched_task.title = title
-                    if detected_type != "task":
-                        matched_task.task_type = detected_type
-                    if matched_task.is_done or matched_task.is_cancelled:
-                        matched_task.status = "pending"
-                        matched_task.completed_at = None
-                    if matched_task.recurring_id and matched_task.recurring_id in self.manager.recurring_tasks:
-                        rec = self.manager.recurring_tasks[matched_task.recurring_id]
-                        if rec.task_type != "task" and detected_type == "task":
-                            matched_task.task_type = rec.task_type
-                        if rec.project_id and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                            matched_task.project_id = rec.project_id
-
-                claimed_ids.add(matched_task.id)
-                new_day_task_ids[day_num].append(matched_task.id)
-
-        # 2. Reconciliar tareas COMPLETADAS ([x]) día por día
-        for day_num in ordered_day_numbers:
-            target_day = day_by_number.get(day_num)
-            if not target_day:
-                continue
-            for title in done_by_day[day_num]:
-                clean_target = title.replace("~~", "").strip()
-                proj_tag, _ = BitacoraMarkdownParser.parse_project_tag(clean_target)
-                if proj_tag:
-                    self.manager.ensure_project(proj_tag)
-
-                detected_type = task_types_by_title.get(title, "task")
-                matched_task = self._find_task_for_day(target_day, week, title, claimed_ids=claimed_ids)
-                if not matched_task:
-                    rec_info = next(
-                        (r for r in self.manager.list_recurring_tasks() if r.title == title or r.title == clean_target),
-                        None
-                    )
-                    rec_type = rec_info.task_type if rec_info else None
-                    final_task_type = detected_type if detected_type != "task" else (rec_type or "task")
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    matched_task = self.manager.create_task(
-                        title=title,
-                        project_id=proj_tag or (rec_info.project_id if rec_info else None),
-                        year=year,
-                        week_num=week_num,
-                        day_number=day_num,
-                        recurring_id=rec_info.id if rec_info else None,
-                        task_type=final_task_type,
-                        status="done",
-                        description=desc_val
-                    )
-                else:
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    if desc_val is not None:
-                        matched_task.description = desc_val
-                    if proj_tag and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                        matched_task.project_id = proj_tag
-                    if "~~" in matched_task.title:
-                        matched_task.title = title
-                    if matched_task.title != title and TaskTypeRegistry.detect_task_type_and_clean_title(matched_task.title)[1] == title:
-                        matched_task.title = title
-                    if detected_type != "task":
-                        matched_task.task_type = detected_type
-                    matched_task.status = "done"
-                    if not matched_task.completed_at:
-                        matched_task.completed_at = today_str
-                    if matched_task.recurring_id and matched_task.recurring_id in self.manager.recurring_tasks:
-                        rec = self.manager.recurring_tasks[matched_task.recurring_id]
-                        if rec.task_type != "task" and detected_type == "task":
-                            matched_task.task_type = rec.task_type
-                        if rec.project_id and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                            matched_task.project_id = rec.project_id
-
-                claimed_ids.add(matched_task.id)
-                new_day_task_ids[day_num].append(matched_task.id)
-
-        # 3. Reconciliar tareas CANCELADAS ([ ] ~~...~~) día por día
-        for day_num in ordered_day_numbers:
-            target_day = day_by_number.get(day_num)
-            if not target_day:
-                continue
-            for title in cancelled_by_day[day_num]:
-                clean_target = title.replace("~~", "").strip()
-                proj_tag, _ = BitacoraMarkdownParser.parse_project_tag(clean_target)
-                if proj_tag:
-                    self.manager.ensure_project(proj_tag)
-
-                detected_type = task_types_by_title.get(title, "task")
-                matched_task = self._find_task_for_day(target_day, week, title, claimed_ids=claimed_ids)
-                if not matched_task:
-                    rec_info = next(
-                        (r for r in self.manager.list_recurring_tasks() if r.title == title or r.title == clean_target),
-                        None
-                    )
-                    rec_type = rec_info.task_type if rec_info else None
-                    final_task_type = detected_type if detected_type != "task" else (rec_type or "task")
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    matched_task = self.manager.create_task(
-                        title=title,
-                        project_id=proj_tag or (rec_info.project_id if rec_info else None),
-                        year=year,
-                        week_num=week_num,
-                        day_number=day_num,
-                        recurring_id=rec_info.id if rec_info else None,
-                        task_type=final_task_type,
-                        status="cancelled",
-                        description=desc_val
-                    )
-                else:
-                    desc_val = descriptions_by_title.get(title) or descriptions_by_title.get(clean_target)
-                    if desc_val is not None:
-                        matched_task.description = desc_val
-                    if proj_tag and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                        matched_task.project_id = proj_tag
-                    if "~~" in matched_task.title:
-                        matched_task.title = title
-                    if matched_task.title != title and TaskTypeRegistry.detect_task_type_and_clean_title(matched_task.title)[1] == title:
-                        matched_task.title = title
-                    if detected_type != "task":
-                        matched_task.task_type = detected_type
-                    if matched_task.status != "cancelled":
-                        matched_task.status = "cancelled"
-                        matched_task.completed_at = None
-                        try:
-                            from worklog.log4brackets import log4brackets
-                            log4brackets.log_task_cancelled(matched_task.id, matched_task.project_id, matched_task.title)
-                        except Exception:
-                            pass
-                    if matched_task.recurring_id and matched_task.recurring_id in self.manager.recurring_tasks:
-                        rec = self.manager.recurring_tasks[matched_task.recurring_id]
-                        if rec.task_type != "task" and detected_type == "task":
-                            matched_task.task_type = rec.task_type
-                        if rec.project_id and (not matched_task.project_id or matched_task.project_id == "POR_ASIGNAR"):
-                            matched_task.project_id = rec.project_id
-
-                claimed_ids.add(matched_task.id)
-                new_day_task_ids[day_num].append(matched_task.id)
+                    new_day_task_ids[day_num].append(matched_task.id)
 
         # 4. Asignar los task_ids a cada día, deduplicar preservando orden y remover de tareas semanales
         for day in week.days:

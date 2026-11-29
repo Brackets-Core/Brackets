@@ -539,9 +539,10 @@ class BracketsWebService:
                 "status": mgr.normalize_project_status(p.status)
             }
             for p in mgr.list_projects()
-            if p.id != "POR_ASIGNAR"
+            if EntityManager.normalize_project_id(p.id) is not None
         ]
         top_menu = self._load_web_top_menu(vault_path)
+        location_options = self._load_location_options(vault_path)
 
         people_seen = set()
         people_data = []
@@ -589,7 +590,8 @@ class BracketsWebService:
             "task_types": task_types,
             "available_weeks": available_weeks,
             "projects": projects_list,
-            "top_menu": top_menu
+            "top_menu": top_menu,
+            "location_options": location_options
         }
 
     def _serialize_task(
@@ -695,7 +697,7 @@ class BracketsWebService:
         if rec_info:
             if not task_type or task_type == "task":
                 task_type = rec_info.task_type
-            if not final_proj or final_proj == "POR_ASIGNAR":
+            if not EntityManager.normalize_project_id(final_proj):
                 final_proj = rec_info.project_id
 
         task = mgr.create_task(
@@ -1469,8 +1471,45 @@ class BracketsWebService:
         }
 
     # -------------------------------------------------------------------------
-    # Menú Superior Declarativo y Acciones Avanzadas CLI en Web Hub
+    # Menú Superior Declarativo, Ubicaciones YAML-First y Acciones Avanzadas CLI
     # -------------------------------------------------------------------------
+    _DEFAULT_LOCATION_OPTIONS: List[Dict[str, str]] = [
+        {"emoji": "🏠", "label": "Casa"},
+        {"emoji": "🚗", "label": "Oficina"},
+        {"emoji": "🏖️", "label": "Vacaciones"},
+        {"emoji": "🎉", "label": "Festivo"},
+        {"emoji": "🛠️", "label": "Intervención"},
+        {"emoji": "✈️", "label": "Viaje"},
+    ]
+
+    def _load_location_options(self, vault_path: str) -> List[Dict[str, str]]:
+        """Carga las opciones de ubicación del día desde YAML (work_calendar.yaml o config.yaml) con fallback estándar."""
+        candidates = [
+            os.path.join(vault_path, "data", "work_calendar.yaml"),
+            os.path.join(vault_path, "data", "config.yaml"),
+        ]
+        for cfg_path in candidates:
+            if os.path.exists(cfg_path):
+                try:
+                    import yaml
+                    with open(cfg_path, "r", encoding="utf-8") as f:
+                        data = yaml.safe_load(f) or {}
+                    raw_options = data.get("location_options")
+                    if isinstance(raw_options, list) and raw_options:
+                        normalized: List[Dict[str, str]] = []
+                        for item in raw_options:
+                            if isinstance(item, dict) and item.get("emoji"):
+                                emoji = str(item["emoji"]).strip()
+                                label = str(item.get("label") or emoji).strip()
+                                if emoji:
+                                    normalized.append({"emoji": emoji, "label": label})
+                        if normalized:
+                            return normalized
+                except Exception:
+                    pass
+
+        return [dict(opt) for opt in self._DEFAULT_LOCATION_OPTIONS]
+
     def _load_web_top_menu(self, vault_path: str) -> List[Dict[str, Any]]:
         """Carga la estructura declarativa del menú superior web desde menu_config.yaml."""
         candidates = [
@@ -1937,7 +1976,7 @@ class BracketsWebService:
         order = {"active": 0, "inactive": 1, "resolved": 2}
         projects_serialized = []
         for pid, pdata in raw_metrics.get("projects", {}).items():
-            if pid == "POR_ASIGNAR":
+            if not EntityManager.normalize_project_id(pid):
                 continue
             proj_obj = pdata["project"]
             norm_status = mgr.normalize_project_status(proj_obj.status)

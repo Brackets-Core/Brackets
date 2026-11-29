@@ -6,8 +6,10 @@ Gestor de Entidades y Almacén de Datos Relacional para Brackets.
 from __future__ import annotations
 import os
 import re
+import tempfile
+import time
 from datetime import datetime
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Set, Tuple
 import yaml
 
 from models.entities import Task, Note, Definition, Project, Idea, Topic, RecurringTask, WeekSchedule, DaySchedule, Person
@@ -47,6 +49,40 @@ class EntityManager:
 
     def _get_week_path(self, year: int, week_num: int) -> str:
         return os.path.join(self.weeks_dir, f"{year}-W{week_num:02d}.yaml")
+
+    def _atomic_write_yaml(self, file_path: str, data: Any) -> None:
+        """Escribe datos en YAML de forma atómica mediante archivo temporal en el mismo directorio y os.replace."""
+        parent_dir = os.path.dirname(os.path.abspath(file_path))
+        os.makedirs(parent_dir, exist_ok=True)
+        tmp_path: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=parent_dir,
+                mode="w",
+                encoding="utf-8",
+                delete=False,
+                suffix=".tmp",
+            ) as tmp_file:
+                tmp_path = tmp_file.name
+                yaml.dump(data, tmp_file, allow_unicode=True, sort_keys=False)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+            # En Windows, antivirus/indexadores pueden retener brevemente un handle de lectura tras una escritura previa
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_path, file_path)
+                    tmp_path = None
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
     def load_all(self) -> None:
         """Carga todas las tablas de entidades desde el disco."""
@@ -93,8 +129,7 @@ class EntityManager:
     def save_recurring_tasks(self) -> None:
         path = self._get_path("recurring_tasks")
         data = {"recurring_tasks": [r.to_dict() for r in self.recurring_tasks.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def load_topics(self) -> None:
         path = self._get_path("topics")
@@ -111,8 +146,7 @@ class EntityManager:
     def save_topics(self) -> None:
         path = self._get_path("topics")
         data = {"topics": [t.to_dict() for t in self.topics.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def load_ideas(self) -> None:
         path = self._get_path("ideas")
@@ -129,8 +163,7 @@ class EntityManager:
     def save_ideas(self) -> None:
         path = self._get_path("ideas")
         data = {"ideas": [i.to_dict() for i in self.ideas.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def load_projects(self) -> None:
         path = self._get_path("projects")
@@ -211,26 +244,22 @@ class EntityManager:
     def save_projects(self) -> None:
         path = self._get_path("projects")
         data = {"projects": [p.to_dict() for p in self.projects.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def save_definitions(self) -> None:
         path = self._get_path("definitions")
         data = {"definitions": [d.to_dict() for d in self.definitions.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def save_people(self) -> None:
         path = self._get_path("people")
         data = {"people": [p.to_dict() for p in self.people.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def save_tasks(self) -> None:
         path = self._get_path("tasks")
         data = {"tasks": [t.to_dict() for t in self.tasks.values()]}
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
 
     def save_notes(self) -> None:
         """Guarda notas agrupadas por mes en tables/notes/{YYYY}-{MM}.yaml y limpia archivos vacíos."""
@@ -249,8 +278,7 @@ class EntityManager:
         for m_key, note_list in grouped.items():
             m_path = os.path.join(self.notes_dir, f"{m_key}.yaml")
             saved_files.add(os.path.normpath(m_path))
-            with open(m_path, "w", encoding="utf-8") as f:
-                yaml.dump({"notes": note_list}, f, allow_unicode=True, sort_keys=False)
+            self._atomic_write_yaml(m_path, {"notes": note_list})
 
         # Eliminar archivos mensuales antiguos que hayan quedado sin notas
         for fname in os.listdir(self.notes_dir):
@@ -282,8 +310,7 @@ class EntityManager:
         key = f"{schedule.year}-W{schedule.week_number:02d}"
         path = self._get_week_path(schedule.year, schedule.week_number)
         data = schedule.to_dict()
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, allow_unicode=True, sort_keys=False)
+        self._atomic_write_yaml(path, data)
         self.weeks[key] = schedule
 
     def save_all(self) -> None:
@@ -1196,7 +1223,7 @@ class EntityManager:
 
         scheduled = self.get_scheduled_task_ids()
         all_backlog_tasks = [t for t in self.tasks.values() if t.is_pending and t.id not in scheduled]
-        unassigned_backlog = [t for t in all_backlog_tasks if not t.project_id or t.project_id == "POR_ASIGNAR"]
+        unassigned_backlog = [t for t in all_backlog_tasks if self.normalize_project_id(t.project_id) is None]
 
         total_tasks = len(self.tasks)
         total_done = len([t for t in self.tasks.values() if t.is_done])

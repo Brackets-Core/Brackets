@@ -188,561 +188,448 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
 
         return super().do_GET()
 
-    def do_POST(self):
-        """Enruta peticiones POST de la API."""
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+    # Tablas declarativas de enrutamiento para POST y PATCH
+    _POST_ROUTES: tuple[tuple[str | re.Pattern[str], str], ...] = (
+        ("/api/tasks", "_handle_post_task"),
+        (re.compile(r"^/api/tasks/([^/]+)/toggle$"), "_handle_toggle_task"),
+        (re.compile(r"^/api/days/(\d+)/location$"), "_handle_day_location"),
+        ("/api/notes", "_handle_post_note"),
+        ("/api/definitions", "_handle_post_definition"),
+        ("/api/topics", "_handle_post_topic"),
+        ("/api/sync", "_handle_post_sync"),
+        ("/api/sync/all", "_handle_post_sync_all"),
+        ("/api/weeks/next", "_handle_post_weeks_next"),
+        ("/api/weeks/extra-day", "_handle_post_weeks_extra_day"),
+        ("/api/weeks/weight", "_handle_weeks_weight"),
+        ("/api/recurring", "_handle_post_recurring"),
+        ("/api/recurring/apply", "_handle_post_recurring_apply"),
+        ("/api/projects", "_handle_post_project"),
+        ("/api/backlog", "_handle_post_backlog"),
+        ("/api/backlog/schedule", "_handle_post_backlog_schedule"),
+        ("/api/ideas", "_handle_post_idea"),
+        ("/api/calendar/apply", "_handle_post_calendar_apply"),
+        ("/api/calendar/holidays", "_handle_post_calendar_holiday"),
+        ("/api/calendar/vacations", "_handle_post_calendar_vacation"),
+        ("/api/calendar/pattern", "_handle_post_calendar_pattern"),
+        ("/api/consolidate/month", "_handle_post_consolidate_month"),
+        ("/api/consolidate/year", "_handle_post_consolidate_year"),
+        ("/api/reorder", "_handle_post_reorder"),
+        ("/api/open-url", "_handle_post_open_url"),
+    )
 
-        if path.startswith("/api/"):
-            try:
-                svc = self.service or BracketsWebService()
-                body = self._read_json_body()
+    _PATCH_ROUTES: tuple[tuple[str | re.Pattern[str], str], ...] = (
+        (re.compile(r"^/api/tasks/([^/]+)/toggle$"), "_handle_toggle_task"),
+        (re.compile(r"^/api/days/(\d+)/location$"), "_handle_day_location"),
+        (re.compile(r"^/api/tasks/([^/]+)$"), "_handle_patch_task"),
+        (re.compile(r"^/api/topics/([^/]+)$"), "_handle_patch_topic"),
+        (re.compile(r"^/api/notes/([^/]+)$"), "_handle_patch_note"),
+        (re.compile(r"^/api/definitions/([^/]+)$"), "_handle_patch_definition"),
+        ("/api/weeks/weight", "_handle_weeks_weight"),
+        (re.compile(r"^/api/recurring/([^/]+)/toggle$"), "_handle_patch_toggle_recurring"),
+        (re.compile(r"^/api/ideas/([^/]+)$"), "_handle_patch_idea"),
+        (re.compile(r"^/api/projects/([^/]+)$"), "_handle_patch_project"),
+    )
 
-                # POST /api/tasks
-                if path == "/api/tasks":
-                    title = body.get("title", "").strip()
-                    if not title:
-                        return self._send_json(400, {"error": "El título de la tarea es obligatorio"})
+    @staticmethod
+    def _extract_week(body: dict):
+        """Obtiene el número de semana del payload JSON aceptando `week` o `week_number`."""
+        return body.get("week") or body.get("week_number")
 
-                    vault = body.get("vault")
-                    target = body.get("target", "today")
-                    status = body.get("status", "pending")
-                    description = body.get("description")
-                    project_id = body.get("project_id")
-                    topic_id = body.get("topic_id")
-                    day = body.get("day")
-                    is_done = body.get("is_done")
-                    completed_at = body.get("completed_at")
-                    rollover_ttl_weeks = body.get("rollover_ttl_weeks")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
+    def _dispatch_api_routes(
+        self,
+        method: str,
+        path: str,
+        routes: tuple[tuple[str | re.Pattern[str], str], ...],
+    ):
+        """Despacha una petición API usando una tabla declarativa de rutas."""
+        if not path.startswith("/api/"):
+            return self._send_json(405, {"error": "Método no permitido"})
 
-                    created = svc.create_task(
-                        vault_identifier=vault,
-                        title=title,
-                        target=target,
-                        status=status,
-                        description=description,
-                        project_id=project_id,
-                        topic_id=topic_id,
-                        day=day,
-                        is_done=is_done,
-                        completed_at=completed_at,
-                        rollover_ttl_weeks=rollover_ttl_weeks,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, created)
+        try:
+            svc = self.service or BracketsWebService()
+            body = self._read_json_body()
 
-                # POST /api/tasks/{task_id}/toggle
-                toggle_match = re.match(r"^/api/tasks/([^/]+)/toggle$", path)
-                if toggle_match:
-                    task_id = toggle_match.group(1)
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.toggle_task(vault_identifier=vault, task_id=task_id, year=year, week_number=week)
-                    return self._send_json(200, updated)
-
-                # POST /api/days/{day_number}/location
-                loc_match = re.match(r"^/api/days/(\d+)/location$", path)
-                if loc_match:
-                    day_number = int(loc_match.group(1))
-                    vault = body.get("vault")
-                    emoji = body.get("location_emoji") or body.get("emoji", "🏠")
-                    note = body.get("location_note") or body.get("note")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.set_day_location(
-                        vault_identifier=vault,
-                        day_number=day_number,
-                        emoji=emoji,
-                        note=note,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                elif path == "/api/notes":
-                    vault = body.get("vault")
-                    title = body.get("title")
-                    content = body.get("content", "")
-                    project_id = body.get("project_id")
-                    topic_id = body.get("topic_id")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    created = svc.create_note(
-                        vault_identifier=vault,
-                        title=title,
-                        content=content,
-                        project_id=project_id,
-                        topic_id=topic_id,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, created)
-
-                elif path == "/api/definitions":
-                    vault = body.get("vault")
-                    code_or_id = body.get("id") or body.get("code") or ""
-                    url = body.get("url")
-                    title = body.get("title")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    created = svc.create_definition(
-                        vault_identifier=vault,
-                        code_or_id=code_or_id,
-                        url=url,
-                        title=title,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, created)
-
-                elif path == "/api/topics":
-                    vault = body.get("vault")
-                    title = body.get("title") or ""
-                    project_id = body.get("project_id")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    created = svc.create_topic(
-                        vault_identifier=vault,
-                        title=title,
-                        project_id=project_id,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, created)
-
-                elif path == "/api/sync":
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.sync_week(vault_identifier=vault, year=year, week_number=week)
-                    return self._send_json(200, res)
-
-                elif path == "/api/sync/all":
-                    vault = body.get("vault")
-                    res = svc.sync_all_weeks(vault_identifier=vault)
-                    return self._send_json(200, res)
-
-                elif path == "/api/weeks/next":
-                    vault = body.get("vault")
-                    weight = body.get("weight")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.create_next_week(vault_identifier=vault, weight=weight, year=year, week_number=week)
-                    return self._send_json(201, res)
-
-                elif path == "/api/weeks/extra-day":
-                    vault = body.get("vault")
-                    day_number = body.get("day_number") or body.get("day")
-                    emoji = body.get("emoji") or body.get("location_emoji") or "🛠️"
-                    note = body.get("note") or body.get("location_note") or "Intervención"
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.add_extra_day(
-                        vault_identifier=vault,
-                        day_number=day_number,
-                        emoji=emoji,
-                        note=note,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/weeks/weight":
-                    vault = body.get("vault")
-                    weight = body.get("weight")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.set_week_weight(vault_identifier=vault, weight=weight, year=year, week_number=week)
-                    return self._send_json(200, res)
-
-                elif path == "/api/recurring":
-                    vault = body.get("vault")
-                    title = body.get("title", "")
-                    recurrence_type = body.get("recurrence_type", "weekly_days")
-                    days_of_week = body.get("days_of_week", [])
-                    interval_weeks = body.get("interval_weeks", 1)
-                    day_of_week = body.get("day_of_week", 4)
-                    project_id = body.get("project_id")
-                    task_type = body.get("task_type")
-                    description = body.get("description")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.create_recurring(
-                        vault_identifier=vault,
-                        title=title,
-                        recurrence_type=recurrence_type,
-                        days_of_week=days_of_week,
-                        interval_weeks=interval_weeks,
-                        day_of_week=day_of_week,
-                        project_id=project_id,
-                        task_type=task_type,
-                        description=description,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/recurring/apply":
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.apply_recurring_to_week(vault_identifier=vault, year=year, week_number=week)
-                    return self._send_json(200, res)
-
-                elif path == "/api/projects":
-                    vault = body.get("vault")
-                    project_id = body.get("id") or body.get("project_id") or ""
-                    name = body.get("name")
-                    description = body.get("description")
-                    res = svc.create_project(
-                        vault_identifier=vault,
-                        project_id=project_id,
-                        name=name,
-                        description=description
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/backlog":
-                    vault = body.get("vault")
-                    title = body.get("title", "")
-                    project_id = body.get("project_id")
-                    description = body.get("description")
-                    res = svc.create_backlog_task(
-                        vault_identifier=vault,
-                        title=title,
-                        project_id=project_id,
-                        description=description
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/backlog/schedule":
-                    vault = body.get("vault")
-                    task_id = body.get("task_id", "")
-                    day_number = body.get("day_number") or body.get("day")
-                    target = body.get("target", "day")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.schedule_task_to_day(
-                        vault_identifier=vault,
-                        task_id=task_id,
-                        day_number=day_number,
-                        target=target,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, res)
-
-                elif path == "/api/ideas":
-                    vault = body.get("vault")
-                    title = body.get("title", "")
-                    content = body.get("content")
-                    project_id = body.get("project_id")
-                    res = svc.create_idea(
-                        vault_identifier=vault,
-                        title=title,
-                        content=content,
-                        project_id=project_id
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/calendar/apply":
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.apply_calendar(vault_identifier=vault, year=year, week_number=week)
-                    return self._send_json(200, res)
-
-                elif path == "/api/calendar/holidays":
-                    vault = body.get("vault")
-                    date_str = body.get("date", "")
-                    name = body.get("name", "Festivo")
-                    res = svc.add_calendar_holiday(vault_identifier=vault, date_str=date_str, name=name)
-                    return self._send_json(201, res)
-
-                elif path == "/api/calendar/vacations":
-                    vault = body.get("vault")
-                    start_str = body.get("start", "")
-                    end_str = body.get("end", "")
-                    name = body.get("name", "Vacaciones")
-                    res = svc.add_calendar_vacation(
-                        vault_identifier=vault,
-                        start_str=start_str,
-                        end_str=end_str,
-                        name=name
-                    )
-                    return self._send_json(201, res)
-
-                elif path == "/api/calendar/pattern":
-                    vault = body.get("vault")
-                    defaults = body.get("defaults")
-                    alt_day = body.get("alternating_day")
-                    even_week = body.get("even_week")
-                    odd_week = body.get("odd_week")
-                    res = svc.update_work_pattern(
-                        vault_identifier=vault,
-                        defaults=defaults,
-                        alternating_day=alt_day,
-                        even_week=even_week,
-                        odd_week=odd_week
-                    )
-                    return self._send_json(200, res)
-
-                elif path == "/api/consolidate/month":
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    month = body.get("month")
-                    delete_source = bool(body.get("delete_source", False))
-                    res = svc.consolidate_month(
-                        vault_identifier=vault,
-                        year=year,
-                        month=month,
-                        delete_source=delete_source
-                    )
-                    return self._send_json(200 if res.get("success") else 400, res)
-
-                elif path == "/api/consolidate/year":
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    delete_source = bool(body.get("delete_source", False))
-                    res = svc.consolidate_year(
-                        vault_identifier=vault,
-                        year=year,
-                        delete_source=delete_source
-                    )
-                    return self._send_json(200 if res.get("success") else 400, res)
-
-                elif path == "/api/reorder":
-                    vault = body.get("vault")
-                    reorder_type = body.get("type", "")
-                    ids = body.get("ids", [])
-                    day_number = body.get("day_number")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.reorder_elements(
-                        vault_identifier=vault,
-                        reorder_type=reorder_type,
-                        ids=ids,
-                        day_number=day_number,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, res)
-
-                elif path == "/api/open-url":
-                    url = str(body.get("url") or "").strip()
-                    if not (url.startswith("https://") or url.startswith("http://")):
-                        return self._send_json(400, {"error": "URL inválida: debe empezar por http:// o https://"})
-                    if sys.platform == "win32":
-                        os.startfile(url)
-                    else:
-                        import webbrowser
-                        webbrowser.open(url)
-                    return self._send_json(200, {"success": True, "url": url})
-
+            for route, handler_name in routes:
+                if isinstance(route, str):
+                    if path == route:
+                        return getattr(self, handler_name)(svc, body)
                 else:
-                    return self._send_json(404, {"error": f"Ruta POST no encontrada: {path}"})
-            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    match = route.match(path)
+                    if match:
+                        return getattr(self, handler_name)(svc, body, match)
+
+            return self._send_json(404, {"error": f"Ruta {method} no encontrada: {path}"})
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
+            return
+        except OSError as e:
+            if getattr(e, "winerror", None) in (10053, 10054):
                 self.close_connection = True
                 return
-            except OSError as e:
-                if getattr(e, "winerror", None) in (10053, 10054):
-                    self.close_connection = True
-                    return
-                return self._send_json(500, {"error": str(e)})
-            except Exception as e:
-                return self._send_json(500, {"error": str(e)})
+            return self._send_json(500, {"error": str(e)})
+        except Exception as e:
+            return self._send_json(500, {"error": str(e)})
 
-        return self._send_json(405, {"error": "Método no permitido"})
+    # ------------------------------------------------------------------
+    # Handlers compartidos (POST / PATCH)
+    # ------------------------------------------------------------------
+
+    def _handle_toggle_task(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        task_id = match.group(1)
+        updated = svc.toggle_task(
+            vault_identifier=body.get("vault"),
+            task_id=task_id,
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_day_location(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        day_number = int(match.group(1))
+        emoji = body.get("location_emoji") or body.get("emoji", "🏠")
+        note = body.get("location_note") or body.get("note")
+        updated = svc.set_day_location(
+            vault_identifier=body.get("vault"),
+            day_number=day_number,
+            emoji=emoji,
+            note=note,
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_weeks_weight(self, svc: BracketsWebService, body: dict):
+        res = svc.set_week_weight(
+            vault_identifier=body.get("vault"),
+            weight=body.get("weight"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    # ------------------------------------------------------------------
+    # Handlers POST por dominio
+    # ------------------------------------------------------------------
+
+    def _handle_post_task(self, svc: BracketsWebService, body: dict):
+        title = body.get("title", "").strip()
+        if not title:
+            return self._send_json(400, {"error": "El título de la tarea es obligatorio"})
+        created = svc.create_task(
+            vault_identifier=body.get("vault"),
+            title=title,
+            target=body.get("target", "today"),
+            status=body.get("status", "pending"),
+            description=body.get("description"),
+            project_id=body.get("project_id"),
+            topic_id=body.get("topic_id"),
+            day=body.get("day"),
+            is_done=body.get("is_done"),
+            completed_at=body.get("completed_at"),
+            rollover_ttl_weeks=body.get("rollover_ttl_weeks"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, created)
+
+    def _handle_post_note(self, svc: BracketsWebService, body: dict):
+        created = svc.create_note(
+            vault_identifier=body.get("vault"),
+            title=body.get("title"),
+            content=body.get("content", ""),
+            project_id=body.get("project_id"),
+            topic_id=body.get("topic_id"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, created)
+
+    def _handle_post_definition(self, svc: BracketsWebService, body: dict):
+        created = svc.create_definition(
+            vault_identifier=body.get("vault"),
+            code_or_id=body.get("id") or body.get("code") or "",
+            url=body.get("url"),
+            title=body.get("title"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, created)
+
+    def _handle_post_topic(self, svc: BracketsWebService, body: dict):
+        created = svc.create_topic(
+            vault_identifier=body.get("vault"),
+            title=body.get("title") or "",
+            project_id=body.get("project_id"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, created)
+
+    def _handle_post_sync(self, svc: BracketsWebService, body: dict):
+        res = svc.sync_week(
+            vault_identifier=body.get("vault"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_sync_all(self, svc: BracketsWebService, body: dict):
+        res = svc.sync_all_weeks(vault_identifier=body.get("vault"))
+        return self._send_json(200, res)
+
+    def _handle_post_weeks_next(self, svc: BracketsWebService, body: dict):
+        res = svc.create_next_week(
+            vault_identifier=body.get("vault"),
+            weight=body.get("weight"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_weeks_extra_day(self, svc: BracketsWebService, body: dict):
+        res = svc.add_extra_day(
+            vault_identifier=body.get("vault"),
+            day_number=body.get("day_number") or body.get("day"),
+            emoji=body.get("emoji") or body.get("location_emoji") or "🛠️",
+            note=body.get("note") or body.get("location_note") or "Intervención",
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_recurring(self, svc: BracketsWebService, body: dict):
+        res = svc.create_recurring(
+            vault_identifier=body.get("vault"),
+            title=body.get("title", ""),
+            recurrence_type=body.get("recurrence_type", "weekly_days"),
+            days_of_week=body.get("days_of_week", []),
+            interval_weeks=body.get("interval_weeks", 1),
+            day_of_week=body.get("day_of_week", 4),
+            project_id=body.get("project_id"),
+            task_type=body.get("task_type"),
+            description=body.get("description"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_recurring_apply(self, svc: BracketsWebService, body: dict):
+        res = svc.apply_recurring_to_week(
+            vault_identifier=body.get("vault"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_project(self, svc: BracketsWebService, body: dict):
+        res = svc.create_project(
+            vault_identifier=body.get("vault"),
+            project_id=body.get("id") or body.get("project_id") or "",
+            name=body.get("name"),
+            description=body.get("description"),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_backlog(self, svc: BracketsWebService, body: dict):
+        res = svc.create_backlog_task(
+            vault_identifier=body.get("vault"),
+            title=body.get("title", ""),
+            project_id=body.get("project_id"),
+            description=body.get("description"),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_backlog_schedule(self, svc: BracketsWebService, body: dict):
+        res = svc.schedule_task_to_day(
+            vault_identifier=body.get("vault"),
+            task_id=body.get("task_id", ""),
+            day_number=body.get("day_number") or body.get("day"),
+            target=body.get("target", "day"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_idea(self, svc: BracketsWebService, body: dict):
+        res = svc.create_idea(
+            vault_identifier=body.get("vault"),
+            title=body.get("title", ""),
+            content=body.get("content"),
+            project_id=body.get("project_id"),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_calendar_apply(self, svc: BracketsWebService, body: dict):
+        res = svc.apply_calendar(
+            vault_identifier=body.get("vault"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_calendar_holiday(self, svc: BracketsWebService, body: dict):
+        res = svc.add_calendar_holiday(
+            vault_identifier=body.get("vault"),
+            date_str=body.get("date", ""),
+            name=body.get("name", "Festivo"),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_calendar_vacation(self, svc: BracketsWebService, body: dict):
+        res = svc.add_calendar_vacation(
+            vault_identifier=body.get("vault"),
+            start_str=body.get("start", ""),
+            end_str=body.get("end", ""),
+            name=body.get("name", "Vacaciones"),
+        )
+        return self._send_json(201, res)
+
+    def _handle_post_calendar_pattern(self, svc: BracketsWebService, body: dict):
+        res = svc.update_work_pattern(
+            vault_identifier=body.get("vault"),
+            defaults=body.get("defaults"),
+            alternating_day=body.get("alternating_day"),
+            even_week=body.get("even_week"),
+            odd_week=body.get("odd_week"),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_consolidate_month(self, svc: BracketsWebService, body: dict):
+        res = svc.consolidate_month(
+            vault_identifier=body.get("vault"),
+            year=body.get("year"),
+            month=body.get("month"),
+            delete_source=bool(body.get("delete_source", False)),
+        )
+        return self._send_json(200 if res.get("success") else 400, res)
+
+    def _handle_post_consolidate_year(self, svc: BracketsWebService, body: dict):
+        res = svc.consolidate_year(
+            vault_identifier=body.get("vault"),
+            year=body.get("year"),
+            delete_source=bool(body.get("delete_source", False)),
+        )
+        return self._send_json(200 if res.get("success") else 400, res)
+
+    def _handle_post_reorder(self, svc: BracketsWebService, body: dict):
+        res = svc.reorder_elements(
+            vault_identifier=body.get("vault"),
+            reorder_type=body.get("type", ""),
+            ids=body.get("ids", []),
+            day_number=body.get("day_number"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, res)
+
+    def _handle_post_open_url(self, svc: BracketsWebService, body: dict):
+        url = str(body.get("url") or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://")):
+            return self._send_json(400, {"error": "URL inválida: debe empezar por http:// o https://"})
+        if sys.platform == "win32":
+            os.startfile(url)
+        else:
+            import webbrowser
+            webbrowser.open(url)
+        return self._send_json(200, {"success": True, "url": url})
+
+    # ------------------------------------------------------------------
+    # Handlers PATCH por entidad
+    # ------------------------------------------------------------------
+
+    def _handle_patch_task(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        task_id = urllib.parse.unquote(match.group(1))
+        update_association = ("project_id" in body) or ("topic_id" in body)
+        update_ttl = "rollover_ttl_weeks" in body
+        updated = svc.update_task(
+            vault_identifier=body.get("vault"),
+            task_id=task_id,
+            title=body.get("title"),
+            description=body.get("description"),
+            status=body.get("status"),
+            target=body.get("target"),
+            project_id=body.get("project_id"),
+            topic_id=body.get("topic_id"),
+            completed_at=body.get("completed_at"),
+            rollover_ttl_weeks=body.get("rollover_ttl_weeks"),
+            update_association=update_association,
+            update_ttl=update_ttl,
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_patch_topic(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        topic_id = urllib.parse.unquote(match.group(1))
+        updated = svc.update_topic(
+            vault_identifier=body.get("vault"),
+            topic_id=topic_id,
+            title=body.get("title", ""),
+            project_id=body.get("project_id"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_patch_note(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        note_id = urllib.parse.unquote(match.group(1))
+        updated = svc.update_note(
+            vault_identifier=body.get("vault"),
+            note_id=note_id,
+            title=body.get("title"),
+            content=body.get("content"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_patch_definition(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        def_id = urllib.parse.unquote(match.group(1))
+        updated = svc.update_definition(
+            vault_identifier=body.get("vault"),
+            def_id=def_id,
+            new_id=body.get("new_id"),
+            url=body.get("url"),
+            title=body.get("title"),
+            year=body.get("year"),
+            week_number=self._extract_week(body),
+        )
+        return self._send_json(200, updated)
+
+    def _handle_patch_toggle_recurring(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        rec_id = urllib.parse.unquote(match.group(1))
+        res = svc.toggle_recurring(vault_identifier=body.get("vault"), recurring_id=rec_id)
+        return self._send_json(200, res)
+
+    def _handle_patch_idea(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        idea_id = urllib.parse.unquote(match.group(1))
+        res = svc.update_idea_status(
+            vault_identifier=body.get("vault"),
+            idea_id=idea_id,
+            status=body.get("status", "evaluating"),
+        )
+        return self._send_json(200, res)
+
+    def _handle_patch_project(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        project_id = urllib.parse.unquote(match.group(1))
+        res = svc.update_project(
+            vault_identifier=body.get("vault"),
+            project_id=project_id,
+            status=body.get("status"),
+            name=body.get("name"),
+            description=body.get("description"),
+        )
+        return self._send_json(200, res)
+
+    def do_POST(self):
+        """Enruta peticiones POST de la API mediante tabla declarativa `_POST_ROUTES`."""
+        parsed = urllib.parse.urlparse(self.path)
+        return self._dispatch_api_routes("POST", parsed.path, self._POST_ROUTES)
 
     def do_PATCH(self):
-        """Enruta peticiones PATCH de la API."""
+        """Enruta peticiones PATCH de la API mediante tabla declarativa `_PATCH_ROUTES`."""
         parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
-
-        if path.startswith("/api/"):
-            try:
-                svc = self.service or BracketsWebService()
-                body = self._read_json_body()
-
-                # PATCH /api/tasks/{task_id}/toggle
-                toggle_match = re.match(r"^/api/tasks/([^/]+)/toggle$", path)
-                if toggle_match:
-                    task_id = toggle_match.group(1)
-                    vault = body.get("vault")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.toggle_task(vault_identifier=vault, task_id=task_id, year=year, week_number=week)
-                    return self._send_json(200, updated)
-
-                # PATCH /api/days/{day_number}/location
-                loc_match = re.match(r"^/api/days/(\d+)/location$", path)
-                if loc_match:
-                    day_number = int(loc_match.group(1))
-                    vault = body.get("vault")
-                    emoji = body.get("location_emoji") or body.get("emoji", "🏠")
-                    note = body.get("location_note") or body.get("note")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.set_day_location(
-                        vault_identifier=vault,
-                        day_number=day_number,
-                        emoji=emoji,
-                        note=note,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                # PATCH /api/tasks/{task_id}
-                task_match = re.match(r"^/api/tasks/([^/]+)$", path)
-                if task_match:
-                    task_id = urllib.parse.unquote(task_match.group(1))
-                    vault = body.get("vault")
-                    title = body.get("title")
-                    description = body.get("description")
-                    status = body.get("status")
-                    target = body.get("target")
-                    project_id = body.get("project_id")
-                    topic_id = body.get("topic_id")
-                    completed_at = body.get("completed_at")
-                    rollover_ttl_weeks = body.get("rollover_ttl_weeks")
-                    update_association = ("project_id" in body) or ("topic_id" in body)
-                    update_ttl = "rollover_ttl_weeks" in body
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.update_task(
-                        vault_identifier=vault,
-                        task_id=task_id,
-                        title=title,
-                        description=description,
-                        status=status,
-                        target=target,
-                        project_id=project_id,
-                        topic_id=topic_id,
-                        completed_at=completed_at,
-                        rollover_ttl_weeks=rollover_ttl_weeks,
-                        update_association=update_association,
-                        update_ttl=update_ttl,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                # PATCH /api/topics/{topic_id}
-                topic_match = re.match(r"^/api/topics/([^/]+)$", path)
-                if topic_match:
-                    topic_id = urllib.parse.unquote(topic_match.group(1))
-                    vault = body.get("vault")
-                    title = body.get("title", "")
-                    project_id = body.get("project_id")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.update_topic(
-                        vault_identifier=vault,
-                        topic_id=topic_id,
-                        title=title,
-                        project_id=project_id,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                # PATCH /api/notes/{note_id}
-                note_match = re.match(r"^/api/notes/([^/]+)$", path)
-                if note_match:
-                    note_id = urllib.parse.unquote(note_match.group(1))
-                    vault = body.get("vault")
-                    title = body.get("title")
-                    content = body.get("content")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.update_note(
-                        vault_identifier=vault,
-                        note_id=note_id,
-                        title=title,
-                        content=content,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                # PATCH /api/definitions/{def_id}
-                def_match = re.match(r"^/api/definitions/([^/]+)$", path)
-                if def_match:
-                    def_id = urllib.parse.unquote(def_match.group(1))
-                    vault = body.get("vault")
-                    new_id = body.get("new_id")
-                    url = body.get("url")
-                    title = body.get("title")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    updated = svc.update_definition(
-                        vault_identifier=vault,
-                        def_id=def_id,
-                        new_id=new_id,
-                        url=url,
-                        title=title,
-                        year=year,
-                        week_number=week
-                    )
-                    return self._send_json(200, updated)
-
-                # PATCH /api/weeks/weight
-                if path == "/api/weeks/weight":
-                    vault = body.get("vault")
-                    weight = body.get("weight")
-                    year = body.get("year")
-                    week = body.get("week") or body.get("week_number")
-                    res = svc.set_week_weight(vault_identifier=vault, weight=weight, year=year, week_number=week)
-                    return self._send_json(200, res)
-
-                # PATCH /api/recurring/{rec_id}/toggle
-                rec_toggle_match = re.match(r"^/api/recurring/([^/]+)/toggle$", path)
-                if rec_toggle_match:
-                    rec_id = urllib.parse.unquote(rec_toggle_match.group(1))
-                    vault = body.get("vault")
-                    res = svc.toggle_recurring(vault_identifier=vault, recurring_id=rec_id)
-                    return self._send_json(200, res)
-
-                # PATCH /api/ideas/{idea_id}
-                idea_match = re.match(r"^/api/ideas/([^/]+)$", path)
-                if idea_match:
-                    idea_id = urllib.parse.unquote(idea_match.group(1))
-                    vault = body.get("vault")
-                    status = body.get("status", "evaluating")
-                    res = svc.update_idea_status(vault_identifier=vault, idea_id=idea_id, status=status)
-                    return self._send_json(200, res)
-
-                # PATCH /api/projects/{project_id}
-                proj_match = re.match(r"^/api/projects/([^/]+)$", path)
-                if proj_match:
-                    project_id = urllib.parse.unquote(proj_match.group(1))
-                    res = svc.update_project(
-                        vault_identifier=body.get("vault"),
-                        project_id=project_id,
-                        status=body.get("status"),
-                        name=body.get("name"),
-                        description=body.get("description")
-                    )
-                    return self._send_json(200, res)
-
-                return self._send_json(404, {"error": f"Ruta PATCH no encontrada: {path}"})
-            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
-                self.close_connection = True
-                return
-            except OSError as e:
-                if getattr(e, "winerror", None) in (10053, 10054):
-                    self.close_connection = True
-                    return
-                return self._send_json(500, {"error": str(e)})
-            except Exception as e:
-                return self._send_json(500, {"error": str(e)})
-
-        return self._send_json(405, {"error": "Método no permitido"})
+        return self._dispatch_api_routes("PATCH", parsed.path, self._PATCH_ROUTES)
 
     def do_DELETE(self):
         """Enruta peticiones DELETE de la API."""

@@ -15,15 +15,15 @@
 
   // Catálogo base de tipos de tarea y premojis (compatible con task_types.yaml)
   const DEFAULT_TASK_TYPES = [
-    { key: 'meeting', premoji: '🫱🏼‍🫲🏽', prefixes: ['reunión:', 'reunion:', 'meeting:'], aliases: ['🤝', '🫱🏼‍🫲🏽'] },
-    { key: 'habit', premoji: '🌱', prefixes: ['hábito:', 'habito:', 'habit:'], aliases: ['🌱'] },
-    { key: 'bug', premoji: '🐛', prefixes: ['bug:', 'fix:'], aliases: ['🐛'] },
-    { key: 'call', premoji: '📞', prefixes: ['llamada:', 'call:'], aliases: ['📞', '☎️'] },
-    { key: 'urgent', premoji: '🔥', prefixes: ['urgente:', 'urgent:'], aliases: ['🔥', '🚨'] },
-    { key: 'health', premoji: '💪', prefixes: ['salud:', 'entreno:', 'gym:'], aliases: ['💪', '🏃'] },
-    { key: 'errand', premoji: '🛒', prefixes: ['recado:', 'compra:', 'compras:'], aliases: ['🛒'] },
-    { key: 'finance', premoji: '💰', prefixes: ['finanzas:', 'pago:', 'gasto:'], aliases: ['💰'] },
-    { key: 'event', premoji: '🎟️', prefixes: ['evento:', 'event:'], aliases: ['🎟️', '🎪'] }
+    { key: 'meeting', label: 'Reunión', premoji: '🫱🏼‍🫲🏽', prefixes: ['reunión:', 'reunion:', 'meeting:'], aliases: ['🤝', '🫱🏼‍🫲🏽'] },
+    { key: 'habit', label: 'Hábito', premoji: '🌱', prefixes: ['hábito:', 'habito:', 'habit:'], aliases: ['🌱'] },
+    { key: 'bug', label: 'Bug / Incidencia', premoji: '🐛', prefixes: ['bug:', 'fix:'], aliases: ['🐛'] },
+    { key: 'call', label: 'Llamada', premoji: '📞', prefixes: ['llamada:', 'call:'], aliases: ['📞', '☎️'] },
+    { key: 'urgent', label: 'Urgente', premoji: '🔥', prefixes: ['urgente:', 'urgent:'], aliases: ['🔥', '🚨'] },
+    { key: 'health', label: 'Salud', premoji: '💪', prefixes: ['salud:', 'entreno:', 'gym:'], aliases: ['💪', '🏃'] },
+    { key: 'errand', label: 'Recado', premoji: '🛒', prefixes: ['recado:', 'compra:', 'compras:'], aliases: ['🛒'] },
+    { key: 'finance', label: 'Finanzas', premoji: '💰', prefixes: ['finanzas:', 'pago:', 'gasto:'], aliases: ['💰'] },
+    { key: 'event', label: 'Evento', premoji: '🎟️', prefixes: ['evento:', 'event:'], aliases: ['🎟️', '🎪'] }
   ];
 
   // Menú declarativo por defecto cuando se opera en modo GitHub directo
@@ -243,8 +243,14 @@
   const originalFetch = global.fetch.bind(global);
 
   const GitHubRestClient = {
+    FILE_CACHE_TTL_MS: 20000,
     shaCache: new Map(),
-    fileCache: new Map(),
+    _fileCache: new Map(),
+    _inFlight: new Map(),
+
+    get fileCache() {
+      return this._fileCache;
+    },
 
     _cacheKey(vault, relPath) {
       const cleanPath = this._resolvePath(vault, relPath);
@@ -269,7 +275,14 @@
     },
 
     clearCache() {
-      this.fileCache.clear();
+      this._fileCache.clear();
+      this._inFlight.clear();
+    },
+
+    invalidateFileCache(vault, relPath) {
+      const key = this._cacheKey(vault, relPath);
+      this._fileCache.delete(key);
+      this._inFlight.delete(key);
     },
 
     async request(path, options = {}, tokenOverride = null) {
@@ -348,10 +361,23 @@
       }
     },
 
-    async getFile(vault, relPath, { useCache = false } = {}) {
+    async getFile(vault, relPath, options = {}) {
       const key = this._cacheKey(vault, relPath);
-      if (useCache && this.fileCache.has(key)) {
-        return this.fileCache.get(key);
+      const forceRefresh = typeof options === 'boolean'
+        ? options
+        : (options.forceRefresh === true || options.useCache === false);
+
+      if (!forceRefresh) {
+        const cached = this._fileCache.get(key);
+        if (cached && (Date.now() - cached.ts) < this.FILE_CACHE_TTL_MS) {
+          return cached.value;
+        }
+        if (cached) {
+          this._fileCache.delete(key);
+        }
+        if (this._inFlight.has(key)) {
+          return await this._inFlight.get(key);
+        }
       }
 
       const fullPath = this._resolvePath(vault, relPath);
@@ -359,17 +385,31 @@
       const branch = encodeURIComponent(vault.branch || 'main');
       const endpoint = `/repos/${encodeURIComponent(vault.owner)}/${encodeURIComponent(vault.repo)}/contents/${encodedPath}?ref=${branch}`;
 
-      const data = await this.request(endpoint, { method: 'GET' });
-      const content = base64ToUtf8(data.content || '');
-      const result = {
-        content,
-        sha: data.sha,
-        path: data.path,
-        name: data.name
-      };
-      this.shaCache.set(key, data.sha);
-      this.fileCache.set(key, result);
-      return result;
+      const fetchPromise = (async () => {
+        const data = await this.request(endpoint, { method: 'GET' });
+        const content = base64ToUtf8(data.content || '');
+        const result = {
+          content,
+          sha: data.sha,
+          path: data.path,
+          name: data.name
+        };
+        this.shaCache.set(key, data.sha);
+        this._fileCache.set(key, { value: result, ts: Date.now() });
+        return result;
+      })();
+
+      if (!forceRefresh) {
+        this._inFlight.set(key, fetchPromise);
+      }
+
+      try {
+        return await fetchPromise;
+      } finally {
+        if (this._inFlight.get(key) === fetchPromise) {
+          this._inFlight.delete(key);
+        }
+      }
     },
 
     async putFile(vault, relPath, contentStr, commitMessage = 'Update from Brackets Web Hub', explicitSha = null) {
@@ -381,7 +421,7 @@
       let sha = explicitSha || this.shaCache.get(key) || null;
       if (!sha) {
         try {
-          const existing = await this.getFile(vault, relPath, { useCache: false });
+          const existing = await this.getFile(vault, relPath, { forceRefresh: true });
           sha = existing.sha;
         } catch (err) {
           if (err.status !== 404) throw err;
@@ -406,7 +446,9 @@
       } catch (err) {
         // Si hubo desajuste de SHA en caché, refrescar SHA una vez y reintentar
         if (err.status === 409) {
-          const latest = await this.getFile(vault, relPath, { useCache: false });
+          this._fileCache.delete(key);
+          this._inFlight.delete(key);
+          const latest = await this.getFile(vault, relPath, { forceRefresh: true });
           payload.sha = latest.sha;
           resData = await this.request(endpoint, {
             method: 'PUT',
@@ -418,16 +460,57 @@
       }
 
       const newSha = resData && resData.content ? resData.content.sha : null;
+      this._inFlight.delete(key);
       if (newSha) {
         this.shaCache.set(key, newSha);
-        this.fileCache.set(key, {
-          content: contentStr,
-          sha: newSha,
-          path: fullPath
+        this._fileCache.set(key, {
+          value: {
+            content: contentStr,
+            sha: newSha,
+            path: fullPath,
+            name: fullPath.split('/').pop()
+          },
+          ts: Date.now()
         });
+      } else {
+        this._fileCache.delete(key);
       }
       return {
         sha: newSha,
+        commit: resData && resData.commit ? resData.commit.sha : null
+      };
+    },
+
+    async deleteFile(vault, relPath, commitMessage = 'Delete from Brackets Web Hub', explicitSha = null) {
+      const key = this._cacheKey(vault, relPath);
+      const fullPath = this._resolvePath(vault, relPath);
+      const encodedPath = this._encodeUriPath(fullPath);
+      const endpoint = `/repos/${encodeURIComponent(vault.owner)}/${encodeURIComponent(vault.repo)}/contents/${encodedPath}`;
+
+      let sha = explicitSha || this.shaCache.get(key) || null;
+      if (!sha) {
+        const existing = await this.getFile(vault, relPath, { forceRefresh: true });
+        sha = existing.sha;
+      }
+
+      const payload = {
+        message: commitMessage,
+        sha,
+        branch: vault.branch || 'main'
+      };
+
+      const resData = await this.request(endpoint, {
+        method: 'DELETE',
+        body: JSON.stringify(payload)
+      });
+
+      this._fileCache.delete(key);
+      this._inFlight.delete(key);
+      this.shaCache.delete(key);
+
+      return {
+        deleted: true,
+        path: fullPath,
         commit: resData && resData.commit ? resData.commit.sha : null
       };
     }
@@ -446,6 +529,7 @@
     6: 'Sábado',
     7: 'Domingo'
   };
+  const WEEKDAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
   function getIsoWeekInfo(dateObj = new Date()) {
     const d = new Date(Date.UTC(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()));
@@ -566,11 +650,184 @@
 
 
   // ===========================================================================
-  // 4b. Soporte para work_calendar.yaml y Resolución de Ubicación Diaria
+  // 4b. Soporte para task_types.yaml, work_calendar.yaml y Ubicación Diaria
   // ===========================================================================
+  function unquoteYamlValue(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
+      return trimmed.slice(1, -1).replace(/\\"/g, '"');
+    }
+    if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
+      return trimmed.slice(1, -1).replace(/''/g, "'");
+    }
+    return trimmed.replace(/\s+#.*$/, '').trim();
+  }
+
+  function parseInlineYamlArray(raw) {
+    const s = String(raw || '').trim();
+    if (!s.startsWith('[') || !s.endsWith(']')) return [];
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return [];
+    const items = [];
+    let cur = '';
+    let quote = null;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (quote) {
+        if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
+          cur += ch + inner[++i];
+        } else if (ch === quote) {
+          cur += ch;
+          quote = null;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+      } else if (ch === ',') {
+        const v = unquoteYamlValue(cur);
+        if (v) items.push(v);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    const last = unquoteYamlValue(cur);
+    if (last) items.push(last);
+    return items;
+  }
+
+  function parseTaskTypesYaml(yamlText) {
+    if (!yamlText) return [];
+    const lines = String(yamlText).split(/\r?\n/);
+    const result = [];
+    let current = null;
+    let currentListField = null; // 'prefixes' | 'aliases' | null
+    let itemIndent = -1;
+
+    const finalizeCurrent = () => {
+      if (!current || !current.key) return;
+      if (current.premoji && !current.aliases.includes(current.premoji)) {
+        current.aliases.unshift(current.premoji);
+      }
+      result.push(current);
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = rawLine.search(/\S/);
+
+      if (indent === 0 && !trimmed.startsWith('-')) {
+        continue;
+      }
+
+      const newEntryMatch = trimmed.match(/^-\s+(key|name):\s*(.*)$/);
+      if (newEntryMatch) {
+        finalizeCurrent();
+        const keyVal = unquoteYamlValue(newEntryMatch[2]);
+        current = {
+          key: keyVal,
+          label: keyVal,
+          premoji: '',
+          prefixes: [],
+          aliases: []
+        };
+        currentListField = null;
+        itemIndent = indent;
+        continue;
+      }
+
+      if (!current) continue;
+
+      if (currentListField && trimmed.startsWith('- ') && indent > itemIndent) {
+        const itemVal = unquoteYamlValue(trimmed.slice(2));
+        if (itemVal) {
+          current[currentListField].push(
+            currentListField === 'prefixes' ? itemVal.toLowerCase() : itemVal
+          );
+        }
+        continue;
+      }
+
+      const colonIdx = trimmed.indexOf(':');
+      if (colonIdx > 0) {
+        const field = trimmed.slice(0, colonIdx).trim();
+        const rest = trimmed.slice(colonIdx + 1).trim();
+        currentListField = null;
+
+        if (field === 'key' || field === 'name') {
+          const v = unquoteYamlValue(rest);
+          if (v) {
+            current.key = v;
+            if (!current.label) current.label = v;
+          }
+        } else if (field === 'label') {
+          current.label = unquoteYamlValue(rest) || current.key;
+        } else if (field === 'premoji') {
+          current.premoji = unquoteYamlValue(rest);
+        } else if (field === 'text_prefixes' || field === 'prefixes') {
+          if (rest.startsWith('[')) {
+            current.prefixes = parseInlineYamlArray(rest).map((p) => p.toLowerCase());
+          } else if (!rest) {
+            currentListField = 'prefixes';
+          }
+        } else if (field === 'emoji_aliases' || field === 'aliases') {
+          if (rest.startsWith('[')) {
+            current.aliases = parseInlineYamlArray(rest);
+          } else if (!rest) {
+            currentListField = 'aliases';
+          }
+        }
+      }
+    }
+    finalizeCurrent();
+    return result;
+  }
+
+  function mergeTaskTypes(yamlTypes) {
+    const mergedMap = new Map();
+    for (const t of DEFAULT_TASK_TYPES) {
+      mergedMap.set(t.key, {
+        key: t.key,
+        label: t.label || t.key,
+        premoji: t.premoji || '',
+        prefixes: [...(t.prefixes || [])],
+        aliases: [...(t.aliases || [])]
+      });
+    }
+    if (Array.isArray(yamlTypes)) {
+      for (const yt of yamlTypes) {
+        if (!yt || !yt.key) continue;
+        const existing = mergedMap.get(yt.key);
+        const premoji = yt.premoji !== undefined ? yt.premoji : (existing ? existing.premoji : '');
+        const prefixes = Array.isArray(yt.prefixes) && yt.prefixes.length > 0
+          ? [...yt.prefixes]
+          : (existing ? [...existing.prefixes] : []);
+        const aliases = Array.isArray(yt.aliases) && yt.aliases.length > 0
+          ? [...yt.aliases]
+          : (existing ? [...existing.aliases] : []);
+        if (premoji && !aliases.includes(premoji)) {
+          aliases.unshift(premoji);
+        }
+        mergedMap.set(yt.key, {
+          key: yt.key,
+          label: yt.label || (existing ? existing.label : yt.key),
+          premoji,
+          prefixes,
+          aliases
+        });
+      }
+    }
+    return Array.from(mergedMap.values());
+  }
+
   function getDefaultWorkCalendar(vaultType) {
     return {
       locations: { home: '🏠', office: '🚗', remote: '💻', off: '🏖️' },
+      location_options: null,
       work_pattern: {
         alternating_day: 'friday',
         even_week: 'office',
@@ -616,9 +873,42 @@
 
       if (section === 'locations' && indent >= 2 && line.includes(':')) {
         const idx = line.indexOf(':');
-        const k = line.slice(0, idx).trim().replace(/^['"]|['"]$/g, '');
-        const v = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '');
+        const k = unquoteYamlValue(line.slice(0, idx));
+        const v = unquoteYamlValue(line.slice(idx + 1));
         if (k && v) config.locations[k] = v;
+        continue;
+      }
+
+      if (section === 'location_options') {
+        if (!Array.isArray(config.location_options)) {
+          config.location_options = [];
+        }
+        if (line.startsWith('- ')) {
+          const rest = line.slice(2).trim();
+          currentItem = {};
+          config.location_options.push(currentItem);
+          if (rest.startsWith('{') && rest.endsWith('}')) {
+            const inner = rest.slice(1, -1);
+            inner.split(',').forEach((pair) => {
+              const cIdx = pair.indexOf(':');
+              if (cIdx > 0) {
+                const k = unquoteYamlValue(pair.slice(0, cIdx));
+                const v = unquoteYamlValue(pair.slice(cIdx + 1));
+                if (k) currentItem[k] = v;
+              }
+            });
+          } else if (rest.includes(':')) {
+            const idx = rest.indexOf(':');
+            const k = unquoteYamlValue(rest.slice(0, idx));
+            const v = unquoteYamlValue(rest.slice(idx + 1));
+            if (k) currentItem[k] = v;
+          }
+        } else if (currentItem && line.includes(':')) {
+          const idx = line.indexOf(':');
+          const k = unquoteYamlValue(line.slice(0, idx));
+          const v = unquoteYamlValue(line.slice(idx + 1));
+          if (k) currentItem[k] = v;
+        }
         continue;
       }
 
@@ -670,6 +960,18 @@
         }
       }
     }
+
+    if (Array.isArray(config.location_options)) {
+      config.location_options = config.location_options
+        .filter((opt) => opt && opt.emoji)
+        .map((opt) => ({
+          emoji: opt.emoji,
+          label: opt.label || opt.name || opt.key || opt.emoji
+        }));
+      if (config.location_options.length === 0) {
+        config.location_options = null;
+      }
+    }
     return config;
   }
 
@@ -679,6 +981,14 @@
     const locs = cal.locations || { home: '🏠', office: '🚗', remote: '💻', off: '🏖️' };
     for (const [k, v] of Object.entries(locs)) {
       out += `  ${k === 'off' ? "'off'" : k}: "${v}"\n`;
+    }
+    if (Array.isArray(cal.location_options) && cal.location_options.length > 0) {
+      out += 'location_options:\n';
+      for (const opt of cal.location_options) {
+        if (!opt || !opt.emoji) continue;
+        out += `  - emoji: "${String(opt.emoji).replace(/"/g, '\\"')}"\n`;
+        out += `    label: "${String(opt.label || opt.emoji).replace(/"/g, '\\"')}"\n`;
+      }
     }
     out += 'work_pattern:\n';
     const wp = cal.work_pattern || {};
@@ -922,16 +1232,20 @@
   // 5. Codec Markdown + Frontmatter YAML de Bitácoras (Compatible 100% con Motor)
   // ===========================================================================
   const BitacoraMarkdownCodec = {
-    detectTaskTypeAndCleanTitle(rawText) {
+    detectTaskTypeAndCleanTitle(rawText, taskTypes = null) {
       let text = String(rawText || '').trim();
       let detectedType = 'task';
       let premoji = '';
+      const catalog = Array.isArray(taskTypes) && taskTypes.length > 0 ? taskTypes : DEFAULT_TASK_TYPES;
 
-      for (const t of DEFAULT_TASK_TYPES) {
-        for (const emoji of t.aliases) {
-          if (text.startsWith(emoji)) {
+      for (const t of catalog) {
+        if (!t || !t.key || t.key === 'task') continue;
+        const aliases = Array.isArray(t.aliases) ? t.aliases : [];
+        const emojiList = t.premoji && !aliases.includes(t.premoji) ? [t.premoji, ...aliases] : aliases;
+        for (const emoji of emojiList) {
+          if (emoji && text.startsWith(emoji)) {
             detectedType = t.key;
-            premoji = t.premoji;
+            premoji = t.premoji || emoji;
             text = text.slice(emoji.length).trim();
             break;
           }
@@ -939,11 +1253,13 @@
         if (detectedType !== 'task') break;
 
         const lower = text.toLowerCase();
-        for (const pref of t.prefixes) {
-          if (lower.startsWith(pref)) {
+        const prefixes = Array.isArray(t.prefixes) ? t.prefixes : [];
+        for (const pref of prefixes) {
+          const cleanPref = String(pref || '').toLowerCase();
+          if (cleanPref && lower.startsWith(cleanPref)) {
             detectedType = t.key;
-            premoji = t.premoji;
-            text = text.slice(pref.length).trim();
+            premoji = t.premoji || '';
+            text = text.slice(cleanPref.length).trim();
             break;
           }
         }
@@ -980,7 +1296,7 @@
       return { frontmatter: '', body: text };
     },
 
-    parseWeekMarkdown(markdown, year, weekNumber, vault) {
+    parseWeekMarkdown(markdown, year, weekNumber, vault, taskTypes = null) {
       const { frontmatter, body } = this.extractFrontmatter(markdown);
       const lines = body.split(/\r?\n/);
 
@@ -1009,7 +1325,7 @@
             text = stripped;
           }
         }
-        const { task_type, premoji, clean_title: afterType } = this.detectTaskTypeAndCleanTitle(text);
+        const { task_type, premoji, clean_title: afterType } = this.detectTaskTypeAndCleanTitle(text, taskTypes);
         const { project_id, clean_title } = this.parseProjectTag(afterType);
         const id = `TSK-GH-${String(taskCounter++).padStart(4, '0')}`;
         return syncTaskFlags({
@@ -1038,6 +1354,15 @@
           const wMatch = stripped.match(/Week\s+\d+\s+([0-9]+(?:[.,][0-9]+)?)/i);
           if (wMatch) {
             weight = parseFloat(wMatch[1].replace(',', '.'));
+          }
+          continue;
+        }
+
+        // Línea explícita de peso (**Peso:** 75.5 kg) si no vino en H1
+        if (weight === null && /^\*\*Peso:\*\*/i.test(stripped)) {
+          const pMatch = stripped.match(/^\*\*Peso:\*\*\s*([0-9]+(?:[.,][0-9]+)?)/i);
+          if (pMatch) {
+            weight = parseFloat(pMatch[1].replace(',', '.'));
           }
           continue;
         }
@@ -1334,6 +1659,26 @@
     activeWeekCache: new Map(),
     calendarCache: new Map(),
     peopleCache: new Map(),
+    taskTypesCache: new Map(),
+
+    async getTaskTypes(vault) {
+      let yamlTypes = [];
+      let sha = null;
+      try {
+        const fileData = await GitHubRestClient.getFile(vault, 'data/task_types.yaml');
+        if (fileData && fileData.content) {
+          sha = fileData.sha || null;
+          const cached = this.taskTypesCache.get(vault.id);
+          if (cached && sha && cached.sha === sha) {
+            return cached.types;
+          }
+          yamlTypes = parseTaskTypesYaml(fileData.content);
+        }
+      } catch (_) {}
+      const merged = mergeTaskTypes(yamlTypes);
+      this.taskTypesCache.set(vault.id, { sha, types: merged });
+      return merged;
+    },
 
     async getPeople(vault) {
       if (this.peopleCache.has(vault.id)) {
@@ -1341,7 +1686,7 @@
       }
       let list = [];
       try {
-        const fileData = await GitHubRestClient.getFile(vault, 'data/tables/people.yaml', { useCache: true });
+        const fileData = await GitHubRestClient.getFile(vault, 'data/tables/people.yaml');
         if (fileData && fileData.content) {
           list = parsePeopleYaml(fileData.content);
         }
@@ -1436,7 +1781,7 @@
       await GitHubRestClient.putFile(vault, 'data/tables/recurring_tasks.yaml', yamlStr, 'chore(recurring): update recurring_tasks.yaml');
     },
 
-    injectRecurringTaskIntoWeekState(weekState, r) {
+    injectRecurringTaskIntoWeekState(weekState, r, taskTypes = null) {
       if (!r.active) return 0;
       let count = 0;
       const isMatchWeek = (r.recurrence_type !== 'interval_weeks') ||
@@ -1444,14 +1789,22 @@
 
       if (!isMatchWeek) return 0;
 
+      const catalog = Array.isArray(taskTypes) && taskTypes.length > 0 ? taskTypes : DEFAULT_TASK_TYPES;
+      const resolvePremoji = (tType) => {
+        const spec = catalog.find((t) => t.key === tType);
+        return spec ? (spec.premoji || '') : '';
+      };
+
       if (r.recurrence_type === 'week_tasks') {
         const exists = weekState.week_tasks.some((t) => t.title.toLowerCase() === r.title.toLowerCase());
         if (!exists) {
+          const tType = r.task_type || 'task';
           weekState.week_tasks.push(syncTaskFlags({
             id: `TSK-GH-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 100)}`,
             title: r.title,
             status: 'pending',
-            task_type: r.task_type || 'task',
+            task_type: tType,
+            premoji: resolvePremoji(tType),
             project_id: r.project_id || null,
             is_week_task: true,
             day_number: null
@@ -1468,11 +1821,13 @@
             const targetDay = weekState.days[weekdayIdx];
             const exists = targetDay.tasks.some((t) => t.title.toLowerCase() === r.title.toLowerCase());
             if (!exists) {
+              const tType = r.task_type || 'meeting';
               targetDay.tasks.push(syncTaskFlags({
                 id: `TSK-GH-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 100)}`,
                 title: r.title,
                 status: 'pending',
-                task_type: r.task_type || 'meeting',
+                task_type: tType,
+                premoji: resolvePremoji(tType),
                 project_id: r.project_id || null,
                 is_week_task: false,
                 day_number: targetDay.day_number
@@ -1495,7 +1850,12 @@
     emoji_aliases: ["🤝"]
   - key: task
     label: Tarea
-    premoji: "📋"
+    premoji: ""
+  - key: event
+    label: Evento
+    premoji: "🎟️"
+    text_prefixes: ["evento:", "event:"]
+    emoji_aliases: ["🎟️", "🎪"]
   - key: bug
     label: Bug / Incidencia
     premoji: "🐛"
@@ -1518,13 +1878,13 @@
         { path: 'data/tables/people.yaml', content: 'people: []\n' }
       ];
 
-      for (const item of filesToCheck) {
-        try {
-          await GitHubRestClient.getFile(vault, item.path, { useCache: true });
-        } catch (err) {
-          if (err.status === 404) {
-            await GitHubRestClient.putFile(vault, item.path, item.content, `chore: initialize ${item.path}`);
-          }
+      // Comprobar existencia en paralelo y crear solo los faltantes secuencialmente (evita 409 de Git)
+      const checks = await Promise.allSettled(
+        filesToCheck.map((item) => GitHubRestClient.getFile(vault, item.path))
+      );
+      for (let i = 0; i < filesToCheck.length; i++) {
+        if (checks[i].status === 'rejected' && checks[i].reason && checks[i].reason.status === 404) {
+          await GitHubRestClient.putFile(vault, filesToCheck[i].path, filesToCheck[i].content, `chore: initialize ${filesToCheck[i].path}`);
         }
       }
     },
@@ -1545,8 +1905,11 @@
       return weeks;
     },
 
-    async loadOrCreateWeek(vault, year = null, weekNumber = null) {
-      const weeks = await this.listAvailableWeeks(vault);
+    async loadOrCreateWeek(vault, year = null, weekNumber = null, preloadedTaskTypes = null) {
+      const [weeks, taskTypes] = await Promise.all([
+        this.listAvailableWeeks(vault),
+        preloadedTaskTypes ? Promise.resolve(preloadedTaskTypes) : this.getTaskTypes(vault)
+      ]);
       if (weeks.length === 0) {
         await this.ensureScaffolding(vault);
       }
@@ -1575,18 +1938,20 @@
 
       let parsedWeek;
       try {
-        const fileData = await GitHubRestClient.getFile(vault, targetFile, { useCache: true });
-        parsedWeek = BitacoraMarkdownCodec.parseWeekMarkdown(fileData.content, targetYear, targetWeek, vault);
+        const fileData = await GitHubRestClient.getFile(vault, targetFile);
+        parsedWeek = BitacoraMarkdownCodec.parseWeekMarkdown(fileData.content, targetYear, targetWeek, vault, taskTypes);
       } catch (err) {
         if (err.status === 404) {
-          const calConfig = await this.getWorkCalendar(vault);
+          const [calRes, recRes] = await Promise.allSettled([
+            this.getWorkCalendar(vault),
+            this.getRecurringTasks(vault)
+          ]);
+          const calConfig = calRes.status === 'fulfilled' ? calRes.value : getDefaultWorkCalendar(vault.vault_type);
           parsedWeek = BitacoraMarkdownCodec.createEmptyWeekState(targetYear, targetWeek, vault, calConfig);
-          try {
-            const recList = await this.getRecurringTasks(vault);
-            for (const r of recList) {
-              if (r.active) this.injectRecurringTaskIntoWeekState(parsedWeek, r);
-            }
-          } catch (_) {}
+          const recList = recRes.status === 'fulfilled' && Array.isArray(recRes.value) ? recRes.value : [];
+          for (const r of recList) {
+            if (r.active) this.injectRecurringTaskIntoWeekState(parsedWeek, r, taskTypes);
+          }
           const initialMd = BitacoraMarkdownCodec.renderWeekMarkdown(parsedWeek);
           await GitHubRestClient.putFile(vault, targetFile, initialMd, `chore: create bitacora ${targetFile}`);
           const existsInList = weeks.some((w) => w.year === targetYear && w.week_number === targetWeek);
@@ -1617,7 +1982,33 @@
     },
 
     async getHubData(vault, { dayNumber = null, year = null, weekNumber = null } = {}) {
-      const weekState = await this.loadOrCreateWeek(vault, year, weekNumber);
+      // Paralelizar todas las lecturas independientes de GitHub REST (caché + deduplicación en vuelo)
+      const [weekRes, taskTypesRes, peopleRes, projectsRes, recurringRes, calendarRes] = await Promise.allSettled([
+        this.loadOrCreateWeek(vault, year, weekNumber),
+        this.getTaskTypes(vault),
+        this.getPeople(vault),
+        GitHubRestClient.getFile(vault, 'data/tables/projects.yaml'),
+        this.getRecurringTasks(vault),
+        this.getWorkCalendar(vault)
+      ]);
+
+      if (weekRes.status === 'rejected') {
+        throw weekRes.reason;
+      }
+
+      const weekState = weekRes.value;
+      const taskTypes = taskTypesRes.status === 'fulfilled' && Array.isArray(taskTypesRes.value)
+        ? taskTypesRes.value
+        : mergeTaskTypes([]);
+      const savedPeople = peopleRes.status === 'fulfilled' && Array.isArray(peopleRes.value)
+        ? peopleRes.value
+        : [];
+      const projectsFile = projectsRes.status === 'fulfilled' ? projectsRes.value : null;
+      const recList = recurringRes.status === 'fulfilled' && Array.isArray(recurringRes.value)
+        ? recurringRes.value
+        : [];
+      const calConfig = calendarRes.status === 'fulfilled' ? calendarRes.value : null;
+
       const now = new Date();
       const nowIso = getIsoWeekInfo(now);
       const todayDate = now.getDate();
@@ -1629,12 +2020,9 @@
 
       if (isCurrentWeek && weekState.days.some((d) => d.day_number === todayDate)) {
         const recTitles = new Set();
-        try {
-          const recList = await this.getRecurringTasks(vault);
-          recList.forEach((r) => {
-            if (r.active && r.title) recTitles.add(r.title.trim().toLowerCase());
-          });
-        } catch (_) {}
+        recList.forEach((r) => {
+          if (r.active && r.title) recTitles.add(r.title.trim().toLowerCase());
+        });
 
         const rolled = rolloverDayTasksInWeekState(weekState, todayDate, recTitles);
         if (rolled > 0) {
@@ -1676,7 +2064,6 @@
       weekState.days.forEach((d) => d.tasks.forEach((t) => t.project_id && projSet.add(t.project_id)));
 
       // Recopilar personas guardadas (people.yaml) + menciones en la semana actual
-      const savedPeople = await this.getPeople(vault);
       const peopleMap = new Map();
       savedPeople.forEach((p) => {
         if (p.handle && p.status !== 'inactive') {
@@ -1711,10 +2098,9 @@
       const peopleData = Array.from(peopleMap.values()).sort((a, b) => a.handle.localeCompare(b.handle));
 
       const projStatusMap = new Map();
-      try {
-        const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+      if (projectsFile && projectsFile.content) {
         let curId = null;
-        pf.content.split(/\r?\n/).forEach((l) => {
+        projectsFile.content.split(/\r?\n/).forEach((l) => {
           const idM = l.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
           if (idM) {
             curId = idM[1].trim();
@@ -1732,7 +2118,7 @@
             projStatusMap.set(curId, normSt);
           }
         });
-      } catch (_) {}
+      }
       const statusOrder = { active: 0, inactive: 1, resolved: 2 };
       const hubProjects = Array.from(projSet)
         .filter((code) => code && code !== 'POR_ASIGNAR')
@@ -1742,6 +2128,11 @@
           status: projStatusMap.get(code) || 'active'
         }))
         .sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) || a.id.localeCompare(b.id));
+
+      const locationOptions =
+        calConfig && Array.isArray(calConfig.location_options) && calConfig.location_options.length > 0
+          ? calConfig.location_options
+          : null;
 
       return {
         vault: {
@@ -1771,6 +2162,12 @@
         topics: weekState.topics,
         definitions: weekState.definitions,
         people: peopleData,
+        task_types: taskTypes.map((t) => ({
+          key: t.key,
+          label: t.label || t.key,
+          premoji: t.premoji || ''
+        })),
+        location_options: locationOptions,
         available_weeks: weekState.available_weeks || [],
         projects: hubProjects,
         top_menu: DEFAULT_WEB_TOP_MENU
@@ -1809,35 +2206,38 @@
         GitHubRestClient.clearCache();
         this.peopleCache.delete(vault.id);
         this.calendarCache.delete(vault.id);
+        this.taskTypesCache.delete(vault.id);
         const yearParam = bodyObj && bodyObj.year ? Number(bodyObj.year) : null;
-        const weekParam = bodyObj && bodyObj.week ? Number(bodyObj.week) : null;
+        const weekParam = bodyObj && (bodyObj.week || bodyObj.week_number) ? Number(bodyObj.week || bodyObj.week_number) : null;
         const refreshed = await this.loadOrCreateWeek(vault, yearParam, weekParam);
         return { status: 'ok', success: true, synced: 1, file: refreshed.file, mode: 'github' };
       }
 
       // Obtener semana activa en memoria o cargarla
+      const reqYear = bodyObj && bodyObj.year ? Number(bodyObj.year) : null;
+      const reqWeek = bodyObj && (bodyObj.week || bodyObj.week_number) ? Number(bodyObj.week || bodyObj.week_number) : null;
       let weekState = this.activeWeekCache.get(vault.id);
-      if (!weekState) {
-        weekState = await this.loadOrCreateWeek(
-          vault,
-          bodyObj && bodyObj.year ? Number(bodyObj.year) : null,
-          bodyObj && bodyObj.week ? Number(bodyObj.week) : null
-        );
+      if (!weekState || (reqYear && reqWeek && (weekState.year !== reqYear || weekState.week_number !== reqWeek))) {
+        weekState = await this.loadOrCreateWeek(vault, reqYear, reqWeek);
       }
 
       // 3. POST /api/tasks (Crear tarea)
       if (method === 'POST' && pathname === '/api/tasks') {
         const rawTitle = (bodyObj.title || '').trim();
         if (!rawTitle) throw new Error('El título de la tarea es obligatorio.');
-        const { task_type, premoji, clean_title: afterType } = BitacoraMarkdownCodec.detectTaskTypeAndCleanTitle(rawTitle);
+        const taskTypes = await this.getTaskTypes(vault);
+        const { task_type, premoji, clean_title: afterType } = BitacoraMarkdownCodec.detectTaskTypeAndCleanTitle(rawTitle, taskTypes);
         const { project_id, clean_title } = BitacoraMarkdownCodec.parseProjectTag(afterType);
         const initialStatus = bodyObj.is_done === true ? 'done' : (bodyObj.status || 'pending');
+        const finalTaskType = bodyObj.task_type || task_type;
+        const matchedSpec = taskTypes.find((t) => t.key === finalTaskType);
+        const finalPremoji = premoji || (matchedSpec ? (matchedSpec.premoji || '') : '');
         const newTask = syncTaskFlags({
           id: `TSK-GH-${Date.now().toString().slice(-4)}`,
           title: clean_title,
           status: initialStatus,
-          task_type: bodyObj.task_type || task_type,
-          premoji,
+          task_type: finalTaskType,
+          premoji: finalPremoji,
           project_id: bodyObj.project_id || project_id || null,
           description: (bodyObj.description || '').trim() || null
         });
@@ -1917,7 +2317,8 @@
 
         if (method === 'PATCH') {
           if (bodyObj.title !== undefined) {
-            const { task_type, premoji, clean_title: afterType } = BitacoraMarkdownCodec.detectTaskTypeAndCleanTitle(bodyObj.title);
+            const taskTypes = await this.getTaskTypes(vault);
+            const { task_type, premoji, clean_title: afterType } = BitacoraMarkdownCodec.detectTaskTypeAndCleanTitle(bodyObj.title, taskTypes);
             const { project_id, clean_title } = BitacoraMarkdownCodec.parseProjectTag(afterType);
             found.task.title = clean_title;
             if (task_type !== 'task') {
@@ -2147,7 +2548,7 @@
         return { success: true };
       }
 
-      // 11. Semanas: GET /api/weeks, POST /api/weeks/next, POST /api/weeks/extra-day
+      // 11. Semanas: GET /api/weeks, POST /api/weeks/next, POST /api/weeks/extra-day, POST/PATCH /api/weeks/weight
       if (pathname === '/api/weeks' && method === 'GET') {
         const weeks = await this.listAvailableWeeks(vault);
         return { weeks };
@@ -2155,19 +2556,23 @@
       if (pathname === '/api/weeks/next' && method === 'POST') {
         const nextWeekNum = weekState.week_number >= 52 ? 1 : weekState.week_number + 1;
         const nextYear = weekState.week_number >= 52 ? weekState.year + 1 : weekState.year;
-        const calConfig = await this.getWorkCalendar(vault);
+        const [calRes, recRes, typesRes] = await Promise.allSettled([
+          this.getWorkCalendar(vault),
+          this.getRecurringTasks(vault),
+          this.getTaskTypes(vault)
+        ]);
+        const calConfig = calRes.status === 'fulfilled' ? calRes.value : getDefaultWorkCalendar(vault.vault_type);
+        const recList = recRes.status === 'fulfilled' && Array.isArray(recRes.value) ? recRes.value : [];
+        const taskTypes = typesRes.status === 'fulfilled' ? typesRes.value : null;
         const nextState = BitacoraMarkdownCodec.createEmptyWeekState(nextYear, nextWeekNum, vault, calConfig);
         let injectedRecCount = 0;
         const recTitles = new Set();
-        try {
-          const recList = await this.getRecurringTasks(vault);
-          for (const r of recList) {
-            if (r.active) {
-              if (r.title) recTitles.add(r.title.trim().toLowerCase());
-              injectedRecCount += this.injectRecurringTaskIntoWeekState(nextState, r);
-            }
+        for (const r of recList) {
+          if (r.active) {
+            if (r.title) recTitles.add(r.title.trim().toLowerCase());
+            injectedRecCount += this.injectRecurringTaskIntoWeekState(nextState, r, taskTypes);
           }
-        } catch (_) {}
+        }
         nextState.topics = [...weekState.topics];
         const isRollable = (t) =>
           t.status === 'pending' &&
@@ -2208,29 +2613,80 @@
         await this.saveWeekState(vault, weekState, `feat(day): add extra day ${dNum}`);
         return { success: true, day_number: dNum };
       }
+      if (pathname === '/api/weeks/weight' && (method === 'POST' || method === 'PATCH')) {
+        const rawWeight = bodyObj.weight;
+        if (rawWeight === null || rawWeight === undefined || String(rawWeight).trim() === '') {
+          weekState.weight = null;
+        } else {
+          const parsedWeight = parseFloat(String(rawWeight).replace(',', '.').trim());
+          if (Number.isNaN(parsedWeight) || !Number.isFinite(parsedWeight)) {
+            const err = new Error('El peso debe ser un valor numérico válido (ej: 81.5).');
+            err.status = 400;
+            throw err;
+          }
+          weekState.weight = parsedWeight;
+        }
+        const commitMsg = weekState.weight !== null
+          ? `chore(week): set weight ${weekState.weight} kg`
+          : 'chore(week): clear weight';
+        await this.saveWeekState(vault, weekState, commitMsg);
+        return {
+          success: true,
+          year: weekState.year,
+          week_number: weekState.week_number,
+          weight: weekState.weight
+        };
+      }
 
-      // 12. Ideas: GET/POST /api/ideas
+      // 12. Ideas: GET/POST /api/ideas, PATCH /api/ideas/:id
+      const ideasFile = '[🧩GENERAL]🧠Ideas.md';
+      const parseIdeasMd = (mdText) => {
+        const ideas = [];
+        let curProj = 'GENERAL';
+        String(mdText || '').split(/\r?\n/).forEach((l, idx) => {
+          const s = l.trim();
+          if (s.startsWith('## ')) {
+            curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
+            return;
+          }
+          const m = l.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
+          if (m && m[3].trim()) {
+            const rawTitle = m[3].trim();
+            const isChecked = m[2].toLowerCase() === 'x';
+            let status = 'evaluating';
+            let cleanTitle = rawTitle;
+            if (isChecked) {
+              status = 'accepted';
+              cleanTitle = rawTitle.replace(/^~~(.*)~~$/, '$1').trim();
+            } else if (/^~~.+~~$/.test(rawTitle)) {
+              status = 'discarded';
+              cleanTitle = rawTitle.replace(/~~/g, '').trim();
+            }
+            ideas.push({
+              id: `IDEA-${ideas.length + 1}`,
+              lineIndex: idx,
+              indent: m[1] || '',
+              title: cleanTitle,
+              status,
+              project_id: curProj,
+              content: []
+            });
+          }
+        });
+        return ideas;
+      };
+
       if (pathname === '/api/ideas') {
-        const ideasFile = '[🧩GENERAL]🧠Ideas.md';
         if (method === 'GET') {
           try {
             const f = await GitHubRestClient.getFile(vault, ideasFile);
-            const ideas = [];
-            let curProj = 'GENERAL';
-            f.content.split(/\r?\n/).forEach((l) => {
-              const s = l.trim();
-              if (s.startsWith('## ')) curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
-              const m = s.match(/^-\s*\[([ xX])\]\s*(.*)$/);
-              if (m && m[2].trim()) {
-                ideas.push({
-                  id: `IDEA-${ideas.length + 1}`,
-                  title: m[2].trim(),
-                  status: m[1].toLowerCase() === 'x' ? 'accepted' : 'evaluating',
-                  project_id: curProj,
-                  content: []
-                });
-              }
-            });
+            const ideas = parseIdeasMd(f.content).map(({ id, title, status, project_id, content }) => ({
+              id,
+              title,
+              status,
+              project_id,
+              content
+            }));
             return { ideas };
           } catch (e) {
             return { ideas: [] };
@@ -2247,6 +2703,71 @@
           await GitHubRestClient.putFile(vault, ideasFile, updatedMd, `feat(idea): add idea`);
           return { success: true, idea: { id: `IDEA-${Date.now()}`, title: bodyObj.title, status: 'evaluating' } };
         }
+      }
+
+      const mIdea = pathname.match(/^\/api\/ideas\/([^/]+)$/);
+      if (mIdea && method === 'PATCH') {
+        const ideaId = decodeURIComponent(mIdea[1]);
+        let f;
+        try {
+          f = await GitHubRestClient.getFile(vault, ideasFile);
+        } catch (err) {
+          const notFound = new Error(`Idea ${ideaId} no encontrada.`);
+          notFound.status = 404;
+          throw notFound;
+        }
+        const parsedIdeas = parseIdeasMd(f.content);
+        const target = parsedIdeas.find((it) => it.id === ideaId);
+        if (!target) {
+          const notFound = new Error(`Idea ${ideaId} no encontrada.`);
+          notFound.status = 404;
+          throw notFound;
+        }
+
+        const rawStatus = String(bodyObj.status || '').trim().toLowerCase();
+        let newStatus;
+        if (rawStatus === 'accepted' || rawStatus === 'done' || rawStatus === 'x') {
+          newStatus = 'accepted';
+        } else if (rawStatus === 'discarded' || rawStatus === 'cancelled' || rawStatus === 'rejected') {
+          newStatus = 'discarded';
+        } else if (rawStatus === 'evaluating' || rawStatus === 'pending') {
+          newStatus = 'evaluating';
+        } else {
+          // Si no se especifica estado, alternar [ ] <-> [x]
+          newStatus = target.status === 'accepted' ? 'evaluating' : 'accepted';
+        }
+
+        const newTitle = bodyObj.title !== undefined && String(bodyObj.title).trim()
+          ? String(bodyObj.title).trim()
+          : target.title;
+
+        let formattedLine;
+        if (newStatus === 'accepted') {
+          formattedLine = `${target.indent}- [x] ${newTitle}`;
+        } else if (newStatus === 'discarded') {
+          formattedLine = `${target.indent}- [ ] ~~${newTitle}~~`;
+        } else {
+          formattedLine = `${target.indent}- [ ] ${newTitle}`;
+        }
+
+        const lines = String(f.content || '').split(/\r?\n/);
+        lines[target.lineIndex] = formattedLine;
+        await GitHubRestClient.putFile(
+          vault,
+          ideasFile,
+          lines.join('\n'),
+          `chore(idea): set ${ideaId} status=${newStatus}`
+        );
+
+        return {
+          success: true,
+          idea: {
+            id: target.id,
+            title: newTitle,
+            status: newStatus,
+            project_id: target.project_id
+          }
+        };
       }
 
       // 12.5 Backlog: GET/POST /api/backlog, POST /api/backlog/schedule
@@ -2551,7 +3072,10 @@
         return { recurring_tasks: recList };
       }
       if (pathname === '/api/recurring' && method === 'POST') {
-        const recList = await this.getRecurringTasks(vault);
+        const [recList, taskTypes] = await Promise.all([
+          this.getRecurringTasks(vault),
+          this.getTaskTypes(vault)
+        ]);
         const { project_id, clean_title } = BitacoraMarkdownCodec.parseProjectTag(bodyObj.title || '');
         const newRec = {
           id: `REC-${String(recList.length + 1).padStart(4, '0')}`,
@@ -2567,7 +3091,7 @@
         };
         recList.push(newRec);
         await this.saveRecurringTasks(vault, recList);
-        this.injectRecurringTaskIntoWeekState(weekState, newRec);
+        this.injectRecurringTaskIntoWeekState(weekState, newRec, taskTypes);
         await this.saveWeekState(vault, weekState, `feat(rec): add recurring task ${newRec.id}`);
         return { success: true, recurring_task: newRec };
       }
@@ -2596,11 +3120,14 @@
         throw new Error(`Tarea recurrente ${recId} no encontrada.`);
       }
       if (pathname === '/api/recurring/apply' && method === 'POST') {
-        const recList = await this.getRecurringTasks(vault);
+        const [recList, taskTypes] = await Promise.all([
+          this.getRecurringTasks(vault),
+          this.getTaskTypes(vault)
+        ]);
         let injected = 0;
         for (const r of recList) {
           if (r.active) {
-            injected += this.injectRecurringTaskIntoWeekState(weekState, r);
+            injected += this.injectRecurringTaskIntoWeekState(weekState, r, taskTypes);
           }
         }
         await this.saveWeekState(vault, weekState, `chore(rec): apply recurring tasks to week ${weekState.week_number}`);

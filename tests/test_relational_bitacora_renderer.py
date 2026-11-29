@@ -168,7 +168,7 @@ class TestRelationalBitacoraRenderer(unittest.TestCase):
         )
 
         markdown = BitacoraRenderer.render_week(week, self.manager)
-        self.assertIn("- ### Upgrade versión de InfluxDB 25/02/2026", markdown)
+        self.assertIn("- ### [METRICS_INFLUXDB] Upgrade versión de InfluxDB 25/02/2026", markdown)
         self.assertIn("  - @MarcCristany propone hacer un upgrade de la versión de InfluxDB", markdown)
         self.assertIn("  - Tanto @FerranVallalta como @PabloMartinez están de acuerdo", markdown)
 

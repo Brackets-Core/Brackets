@@ -69,9 +69,10 @@ class BitacoraRenderer:
                 if not note:
                     continue
                 if note.title:
+                    norm_note_proj = EntityManager.normalize_project_id(note.project_id)
                     proj_prefix = (
-                        f"[{note.project_id}] "
-                        if note.project_id and note.project_id != "POR_ASIGNAR" and f"[{note.project_id}]" not in note.title
+                        f"[{norm_note_proj}] "
+                        if norm_note_proj and f"[{norm_note_proj}]" not in note.title
                         else ""
                     )
                     lines.append(f"- ### {proj_prefix}{note.title}")
@@ -138,8 +139,9 @@ class BitacoraRenderer:
         from models.task_types import TaskTypeRegistry
 
         formatted_title = TaskTypeRegistry.format_title_with_premoji(task.title, task.task_type)
-        if task.project_id and task.project_id != "POR_ASIGNAR" and f"#[{task.project_id}]" not in formatted_title:
-            formatted_title = f"{formatted_title} #[{task.project_id}]"
+        norm_proj = EntityManager.normalize_project_id(task.project_id)
+        if norm_proj and f"#[{norm_proj}]" not in formatted_title:
+            formatted_title = f"{formatted_title} #[{norm_proj}]"
         if task.is_done:
             line = f"  - [x] {formatted_title}"
         elif task.is_cancelled:
