@@ -151,7 +151,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.3.0';
+const APP_PWA_VERSION = 'v2.4.0';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -168,300 +168,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadVaults();
   await loadHub();
 });
-
-const VISUAL_SETTINGS_KEY = 'brackets_visual_settings_v1';
-const DEFAULT_VISUAL_SETTINGS = {
-  sectionGap: 12,
-  itemGap: 4,
-  itemPadY: 3,
-  sectionTitleSize: 17,
-  sectionTitlePadY: 4,
-  itemTitleSize: 14,
-  tintIntensity: 7,
-  sectionColors: {
-    'today-tasks': '#3b82f6',
-    'week-topics': '#8b5cf6',
-    'week-tasks': '#14b8a6',
-    'week-notes': '#f59e0b',
-    'week-definitions': '#10b981'
-  }
-};
-
-function hexToRgba(hex, alpha) {
-  const clean = String(hex || '#3b82f6').replace('#', '');
-  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
-  const num = parseInt(full, 16);
-  if (Number.isNaN(num)) return `rgba(59, 130, 246, ${alpha})`;
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function loadVisualSettings() {
-  try {
-    const raw = localStorage.getItem(VISUAL_SETTINGS_KEY);
-    if (!raw) return JSON.parse(JSON.stringify(DEFAULT_VISUAL_SETTINGS));
-    const parsed = JSON.parse(raw);
-    return {
-      sectionGap: Number.isFinite(parsed.sectionGap) ? parsed.sectionGap : DEFAULT_VISUAL_SETTINGS.sectionGap,
-      itemGap: Number.isFinite(parsed.itemGap) ? parsed.itemGap : DEFAULT_VISUAL_SETTINGS.itemGap,
-      itemPadY: Number.isFinite(parsed.itemPadY) ? parsed.itemPadY : DEFAULT_VISUAL_SETTINGS.itemPadY,
-      sectionTitleSize: Number.isFinite(parsed.sectionTitleSize) ? parsed.sectionTitleSize : DEFAULT_VISUAL_SETTINGS.sectionTitleSize,
-      sectionTitlePadY: Number.isFinite(parsed.sectionTitlePadY) ? parsed.sectionTitlePadY : DEFAULT_VISUAL_SETTINGS.sectionTitlePadY,
-      itemTitleSize: Number.isFinite(parsed.itemTitleSize) ? parsed.itemTitleSize : DEFAULT_VISUAL_SETTINGS.itemTitleSize,
-      tintIntensity: Number.isFinite(parsed.tintIntensity) ? parsed.tintIntensity : DEFAULT_VISUAL_SETTINGS.tintIntensity,
-      sectionColors: Object.assign({}, DEFAULT_VISUAL_SETTINGS.sectionColors, parsed.sectionColors || {})
-    };
-  } catch (err) {
-    return JSON.parse(JSON.stringify(DEFAULT_VISUAL_SETTINGS));
-  }
-}
-
-function saveVisualSettings(settings) {
-  try {
-    localStorage.setItem(VISUAL_SETTINGS_KEY, JSON.stringify(settings));
-  } catch (err) {
-    console.warn('No se pudieron guardar los ajustes visuales:', err);
-  }
-}
-
-function applyVisualSettings(settings) {
-  const root = document.documentElement.style;
-  root.setProperty('--section-gap', `${settings.sectionGap}px`);
-  root.setProperty('--item-gap', `${settings.itemGap}px`);
-  root.setProperty('--item-pad-y', `${settings.itemPadY}px`);
-  root.setProperty('--section-title-size', `${settings.sectionTitleSize}px`);
-  root.setProperty('--section-title-pad-y', `${settings.sectionTitlePadY}px`);
-  root.setProperty('--item-title-size', `${settings.itemTitleSize}px`);
-
-  const topAlpha = Math.max(0, Math.min(0.35, settings.tintIntensity / 100));
-  const botAlpha = +(topAlpha * 0.28).toFixed(3);
-  const borderAlpha = Math.min(0.45, +(0.11 + topAlpha * 1.15).toFixed(3));
-
-  Object.entries(settings.sectionColors || {}).forEach(([secId, hex]) => {
-    if (topAlpha <= 0) {
-      root.setProperty(`--sec-${secId}-bg`, 'var(--bg-surface)');
-      root.setProperty(`--sec-${secId}-border`, 'rgba(147, 197, 253, 0.14)');
-    } else {
-      root.setProperty(
-        `--sec-${secId}-bg`,
-        `linear-gradient(180deg, ${hexToRgba(hex, topAlpha.toFixed(3))} 0%, ${hexToRgba(hex, botAlpha)} 100%), var(--bg-surface)`
-      );
-      root.setProperty(`--sec-${secId}-border`, hexToRgba(hex, borderAlpha));
-    }
-  });
-}
-
-function openVisualSettingsModal() {
-  let current = loadVisualSettings();
-  const sectionLabels = [
-    { id: 'today-tasks', label: 'Tareas de Hoy', desc: 'Panel principal de tareas del día activo', icon: '📋' },
-    { id: 'week-topics', label: 'Topics de la Semana', desc: 'Frentes y objetivos semanales por proyecto', icon: '🎯' },
-    { id: 'week-tasks', label: 'Tareas de la Semana', desc: 'Pendientes semanales sin día fijo asignado', icon: '⏳' },
-    { id: 'week-notes', label: 'Notas de la Semana', desc: 'Apuntes y acuerdos registrados en la semana', icon: '📝' },
-    { id: 'week-definitions', label: 'Definiciones y Enlaces', desc: 'Tickets Jira y referencias rápidas', icon: '🎫' }
-  ];
-
-  const colorsHtml = sectionLabels.map((s) => {
-    const hex = current.sectionColors[s.id] || '#3b82f6';
-    return `
-      <div class="vs-setting-row">
-        <div class="vs-setting-info">
-          <div class="vs-setting-name">${s.icon} ${s.label}</div>
-          <div class="vs-setting-desc">${s.desc}</div>
-        </div>
-        <label class="vs-color-pill" title="Elegir color">
-          <span class="vs-color-hex" data-sec-hex="${s.id}">${escapeHtml(hex)}</span>
-          <input type="color" class="vs-color-input" data-sec-color="${s.id}" value="${escapeHtml(hex)}">
-        </label>
-      </div>
-    `;
-  }).join('');
-
-  const soundOn = isSoundEnabled();
-
-  openModal('⚙️ Ajustes de Brackets', `
-    <div class="vs-shell">
-      <aside class="vs-sidebar" role="tablist" aria-label="Categorías de ajustes">
-        <button type="button" class="vs-nav-item active" data-vs-tab="spacing" role="tab" aria-selected="true">
-          <span class="vs-nav-icon">📐</span>
-          <span>Espaciado</span>
-        </button>
-        <button type="button" class="vs-nav-item" data-vs-tab="colors" role="tab" aria-selected="false">
-          <span class="vs-nav-icon">🎨</span>
-          <span>Colores</span>
-        </button>
-        <button type="button" class="vs-nav-item" data-vs-tab="general" role="tab" aria-selected="false">
-          <span class="vs-nav-icon">🔊</span>
-          <span>General</span>
-        </button>
-      </aside>
-
-      <div class="vs-content">
-        <div class="vs-tab-pane active" data-vs-pane="spacing">
-          <div class="vs-pane-header">
-            <div class="vs-pane-title">Densidad y Espaciado</div>
-            <div class="vs-pane-sub">Ajusta los márgenes en tiempo real sobre el Hub</div>
-          </div>
-
-          <div class="vs-setting-row vs-setting-row-col">
-            <div class="vs-setting-top">
-              <div class="vs-setting-info">
-                <div class="vs-setting-name">Separación entre secciones</div>
-                <div class="vs-setting-desc">Espacio vertical entre los paneles principales</div>
-              </div>
-              <span id="vsValSectionGap" class="vs-value-pill">${current.sectionGap}px</span>
-            </div>
-            <input id="vsSectionGap" class="vs-range" type="range" min="0" max="24" step="1" value="${current.sectionGap}">
-          </div>
-
-          <div class="vs-setting-row vs-setting-row-col">
-            <div class="vs-setting-top">
-              <div class="vs-setting-info">
-                <div class="vs-setting-name">Separación entre elementos</div>
-                <div class="vs-setting-desc">Distancia entre tarjetas dentro de cada sección</div>
-              </div>
-              <span id="vsValItemGap" class="vs-value-pill">${current.itemGap}px</span>
-            </div>
-            <input id="vsItemGap" class="vs-range" type="range" min="0" max="12" step="1" value="${current.itemGap}">
-          </div>
-
-          <div class="vs-setting-row vs-setting-row-col">
-            <div class="vs-setting-top">
-              <div class="vs-setting-info">
-                <div class="vs-setting-name">Padding vertical en tarjetas</div>
-                <div class="vs-setting-desc">Relleno interior arriba y abajo de cada elemento</div>
-              </div>
-              <span id="vsValItemPadY" class="vs-value-pill">${current.itemPadY}px</span>
-            </div>
-            <input id="vsItemPadY" class="vs-range" type="range" min="1" max="12" step="1" value="${current.itemPadY}">
-          </div>
-        </div>
-
-        <div class="vs-tab-pane" data-vs-pane="colors">
-          <div class="vs-pane-header">
-            <div class="vs-pane-title">Colores de Secciones</div>
-            <div class="vs-pane-sub">Tintes sutiles translúcidos para distinguir cada bloque</div>
-          </div>
-
-          <div class="vs-setting-row vs-setting-row-col">
-            <div class="vs-setting-top">
-              <div class="vs-setting-info">
-                <div class="vs-setting-name">Intensidad del tinte</div>
-                <div class="vs-setting-desc">Opacidad del degradado de fondo (0% = neutro)</div>
-              </div>
-              <span id="vsValTint" class="vs-value-pill">${current.tintIntensity}%</span>
-            </div>
-            <input id="vsTintIntensity" class="vs-range" type="range" min="0" max="25" step="1" value="${current.tintIntensity}">
-          </div>
-
-          <div class="vs-colors-list">
-            ${colorsHtml}
-          </div>
-        </div>
-
-        <div class="vs-tab-pane" data-vs-pane="general">
-          <div class="vs-pane-header">
-            <div class="vs-pane-title">Preferencias Generales</div>
-            <div class="vs-pane-sub">Comportamiento local de la aplicación</div>
-          </div>
-
-          <div class="vs-setting-row">
-            <div class="vs-setting-info">
-              <div class="vs-setting-name">Efectos de sonido</div>
-              <div class="vs-setting-desc">Sonido sutil al completar tareas</div>
-            </div>
-            <button id="vsSoundToggle" type="button" class="vs-toggle-btn ${soundOn ? 'active' : ''}">
-              ${soundOn ? 'Activado' : 'Silenciado'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="vs-footer">
-      <button id="btnVsReset" class="btn-edit-cancel" type="button">↺ Restaurar valores</button>
-      <button id="btnVsClose" class="btn-edit-save" type="button">Listo ✓</button>
-    </div>
-  `, { variant: 'floating-settings' });
-
-  // Navegación de pestañas del sidebar
-  document.querySelectorAll('.vs-nav-item').forEach((navBtn) => {
-    navBtn.addEventListener('click', () => {
-      const targetTab = navBtn.dataset.vsTab;
-      document.querySelectorAll('.vs-nav-item').forEach((b) => {
-        const isAct = b.dataset.vsTab === targetTab;
-        b.classList.toggle('active', isAct);
-        b.setAttribute('aria-selected', isAct ? 'true' : 'false');
-      });
-      document.querySelectorAll('.vs-tab-pane').forEach((pane) => {
-        pane.classList.toggle('active', pane.dataset.vsPane === targetTab);
-      });
-    });
-  });
-
-  const sGap = document.getElementById('vsSectionGap');
-  const iGap = document.getElementById('vsItemGap');
-  const iPad = document.getElementById('vsItemPadY');
-  const tint = document.getElementById('vsTintIntensity');
-
-  const syncFromInputs = () => {
-    current.sectionGap = parseInt(sGap.value, 10);
-    current.itemGap = parseInt(iGap.value, 10);
-    current.itemPadY = parseInt(iPad.value, 10);
-    current.tintIntensity = parseInt(tint.value, 10);
-    document.getElementById('vsValSectionGap').textContent = `${current.sectionGap}px`;
-    document.getElementById('vsValItemGap').textContent = `${current.itemGap}px`;
-    document.getElementById('vsValItemPadY').textContent = `${current.itemPadY}px`;
-    document.getElementById('vsValTint').textContent = `${current.tintIntensity}%`;
-    applyVisualSettings(current);
-    saveVisualSettings(current);
-  };
-
-  [sGap, iGap, iPad, tint].forEach((inp) => inp.addEventListener('input', syncFromInputs));
-
-  document.querySelectorAll('.vs-color-input').forEach((colorInput) => {
-    colorInput.addEventListener('input', () => {
-      const secId = colorInput.dataset.secColor;
-      current.sectionColors[secId] = colorInput.value;
-      const hexSpan = document.querySelector(`[data-sec-hex="${secId}"]`);
-      if (hexSpan) hexSpan.textContent = colorInput.value;
-      applyVisualSettings(current);
-      saveVisualSettings(current);
-    });
-  });
-
-  const vsSoundBtn = document.getElementById('vsSoundToggle');
-  if (vsSoundBtn) {
-    vsSoundBtn.addEventListener('click', () => {
-      const nextState = !isSoundEnabled();
-      setSoundEnabled(nextState);
-      updateSoundToggleButton();
-      vsSoundBtn.classList.toggle('active', nextState);
-      vsSoundBtn.textContent = nextState ? 'Activado' : 'Silenciado';
-      if (nextState) playTaskDoneSound();
-    });
-  }
-
-  document.getElementById('btnVsReset').addEventListener('click', () => {
-    current = JSON.parse(JSON.stringify(DEFAULT_VISUAL_SETTINGS));
-    sGap.value = current.sectionGap;
-    iGap.value = current.itemGap;
-    iPad.value = current.itemPadY;
-    tint.value = current.tintIntensity;
-    document.querySelectorAll('.vs-color-input').forEach((ci) => {
-      const val = current.sectionColors[ci.dataset.secColor] || '#3b82f6';
-      ci.value = val;
-      const hexSpan = document.querySelector(`[data-sec-hex="${ci.dataset.secColor}"]`);
-      if (hexSpan) hexSpan.textContent = val;
-    });
-    syncFromInputs();
-    showToast('Ajustes visuales restaurados', 'info');
-  });
-
-  document.getElementById('btnVsClose').addEventListener('click', closeModal);
-}
 
 function setupCollapsibleSections() {
   const sections = document.querySelectorAll('.collapsible-section');
@@ -833,163 +539,6 @@ function setupPwaInstall() {
 }
 
 // ---------------------------------------------------------------------------
-// Sistema de Sonidos y Efectos (Web Audio API)
-// ---------------------------------------------------------------------------
-let audioCtx = null;
-
-function getAudioContext() {
-  if (!audioCtx) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (AudioContextClass) {
-      audioCtx = new AudioContextClass();
-    }
-  }
-  if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume();
-  }
-  return audioCtx;
-}
-
-function isSoundEnabled() {
-  const saved = localStorage.getItem('brackets_sound_enabled');
-  return saved !== 'false';
-}
-
-function setSoundEnabled(enabled) {
-  localStorage.setItem('brackets_sound_enabled', enabled ? 'true' : 'false');
-  updateSoundToggleButton();
-}
-
-function updateSoundToggleButton() {
-  if (!el.btnSoundToggle) return;
-  const enabled = isSoundEnabled();
-  const icon = enabled ? '🔊' : '🔇';
-  const label = enabled ? 'Sonido: Activado' : 'Sonido: Silenciado';
-  el.btnSoundToggle.innerHTML = `<span class="drawer-sound-icon">${icon}</span> <span class="drawer-sound-label">${label}</span>`;
-  el.btnSoundToggle.title = enabled ? 'Sonido activado (clic para silenciar)' : 'Sonido silenciado (clic para activar)';
-  el.btnSoundToggle.setAttribute('aria-label', enabled ? 'Silenciar sonidos' : 'Activar sonidos');
-}
-
-function playTone(ctx, freq, startTime, duration, type = 'sine', maxGain = 0.15) {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, startTime);
-
-  gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.exponentialRampToValueAtTime(maxGain, startTime + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-
-  osc.start(startTime);
-  osc.stop(startTime + duration + 0.05);
-}
-
-function playTaskDoneSound() {
-  if (!isSoundEnabled()) return;
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    // Chime melodico suave: Sol5 (784Hz) -> Do6 (1046.5Hz)
-    playTone(ctx, 784, now, 0.12, 'sine', 0.14);
-    playTone(ctx, 1046.5, now + 0.08, 0.24, 'sine', 0.18);
-    playTone(ctx, 1046.5 * 2, now + 0.08, 0.16, 'triangle', 0.04);
-  } catch (err) {
-    console.warn('No se pudo reproducir el sonido de tarea:', err);
-  }
-}
-
-function playAllDoneSound() {
-  if (!isSoundEnabled()) return;
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    // Fanfarria arpegiada alegre: C5 -> E5 -> G5 -> C6 -> E6 + acorde brillante
-    const notes = [
-      { f: 523.25, t: 0.00, d: 0.14, v: 0.13 },
-      { f: 659.25, t: 0.09, d: 0.14, v: 0.14 },
-      { f: 783.99, t: 0.18, d: 0.16, v: 0.16 },
-      { f: 1046.50, t: 0.27, d: 0.35, v: 0.20 },
-      { f: 1318.51, t: 0.35, d: 0.42, v: 0.18 },
-      { f: 1567.98, t: 0.42, d: 0.50, v: 0.15 }
-    ];
-
-    notes.forEach((n) => {
-      playTone(ctx, n.f, now + n.t, n.d, 'sine', n.v);
-      playTone(ctx, n.f * 1.5, now + n.t, n.d * 0.7, 'triangle', n.v * 0.25);
-    });
-  } catch (err) {
-    console.warn('No se pudo reproducir el sonido de fin de jornada:', err);
-  }
-}
-
-function triggerCelebrationEffect() {
-  const colors = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#a855f7'];
-  const container = document.createElement('div');
-  container.className = 'celebration-container';
-  container.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:9999;overflow:hidden;';
-
-  const count = 36;
-  for (let i = 0; i < count; i++) {
-    const particle = document.createElement('div');
-    const color = colors[Math.floor(Math.random() * colors.length)];
-    const size = Math.floor(Math.random() * 8 + 6);
-    const startX = window.innerWidth / 2 + (Math.random() * 240 - 120);
-    const startY = window.innerHeight * 0.35;
-    const destX = (Math.random() - 0.5) * window.innerWidth * 0.85;
-    const destY = Math.random() * 320 + 80;
-    const rotate = Math.random() * 720 - 360;
-
-    particle.style.cssText = `
-      position: absolute;
-      top: ${startY}px;
-      left: ${startX}px;
-      width: ${size}px;
-      height: ${size * (Math.random() > 0.5 ? 1 : 1.4)}px;
-      background-color: ${color};
-      border-radius: ${Math.random() > 0.5 ? '50%' : '2px'};
-      opacity: 1;
-      transform: translate(0, 0) rotate(0deg);
-      transition: transform 1.2s cubic-bezier(0.25, 1, 0.5, 1), opacity 1.2s ease-out;
-    `;
-    container.appendChild(particle);
-
-    requestAnimationFrame(() => {
-      particle.style.transform = `translate(${destX}px, ${destY}px) rotate(${rotate}deg)`;
-      particle.style.opacity = '0';
-    });
-  }
-
-  document.body.appendChild(container);
-  setTimeout(() => container.remove(), 1400);
-}
-
-function checkAndPlayTaskCompletion(taskId, sectionType) {
-  if (sectionType === 'today_tasks') {
-    const todayList = (state.hubData && state.hubData.today_tasks) ? state.hubData.today_tasks : [];
-    const pendingTasks = todayList.filter((t) => !t.is_done && t.status !== 'done');
-    const isThisPending = pendingTasks.some((t) => t.id === taskId);
-    const remainingAfterThis = isThisPending ? pendingTasks.length - 1 : pendingTasks.length;
-
-    if (todayList.length > 0 && remainingAfterThis === 0) {
-      playAllDoneSound();
-      triggerCelebrationEffect();
-    } else {
-      playTaskDoneSound();
-    }
-  } else {
-    playTaskDoneSound();
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Event Listeners
 // ---------------------------------------------------------------------------
 
@@ -1346,12 +895,6 @@ function setupEventListeners() {
   });
 }
 
-function isTicketFormat(text) {
-  if (!text) return false;
-  const clean = text.replace(/[\[\]🎫]/g, '').trim();
-  return /^[A-Za-z]+-\d+$/.test(clean);
-}
-
 // ---------------------------------------------------------------------------
 // Autocompletado de Definiciones ([🎫ticket]) y Personas (@handle)
 // ---------------------------------------------------------------------------
@@ -1361,28 +904,6 @@ let activeAutocompleteMode = 'definition'; // 'definition' | 'person'
 let currentFilteredDefs = [];
 let selectedDefIndex = 0;
 let bracketStartIndex = -1;
-
-function normalizeSearchStr(str) {
-  return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-}
-
-function extractJiraTicketFromUrl(urlOrText) {
-  if (!urlOrText || typeof urlOrText !== 'string') return null;
-  const str = urlOrText.trim();
-  // 1. URL Jira estándar: /browse/KEY-123, selectedIssue=KEY-123, issues/KEY-123, key=KEY-123
-  const m1 = str.match(/(?:browse\/|issues?\/|selectedIssue=|key=)([\w]+-\d+)/i);
-  if (m1) return m1[1].toUpperCase();
-  // 2. Ticket aislado o con corchetes/emoji: [🎫KEY-123], KEY-123
-  const clean = str.replace(/[\[\]🎫]/g, '').trim();
-  const m2 = clean.match(/^([A-Za-z][A-Za-z0-9_]*-\d+)$/);
-  if (m2) return m2[1].toUpperCase();
-  // 3. Clave en medio de una ruta o parámetro si contiene slash o mención Jira
-  const m3 = str.match(/(?:^|[/=&#? ])([A-Za-z][A-Za-z0-9_]*-\d+)(?:[/&#? ]|$)/);
-  if (m3 && (str.includes('/') || str.toLowerCase().includes('jira') || str.toLowerCase().includes('atlassian'))) {
-    return m3[1].toUpperCase();
-  }
-  return null;
-}
 
 function getOrCreateDefAutocompletePopover() {
   if (defAutocompleteEl) return defAutocompleteEl;
@@ -1924,6 +1445,38 @@ function renderHub(data) {
   renderHamburgerMenu(data.top_menu || []);
   updatePomodoroTaskOptions(data);
 
+  const featureFlags = (data && data.feature_flags) || {};
+  const weightEnabled = featureFlags.weight !== false;
+  const locationEnabled = featureFlags.location !== false;
+  const pomodoroEnabled = featureFlags.pomodoro !== false;
+
+  const weightChipEl = el.weekWeightChip || document.getElementById('weekWeightChip');
+  if (weightChipEl) {
+    weightChipEl.style.display = weightEnabled ? '' : 'none';
+  }
+  if (!weightEnabled) {
+    if (el.weightBadge) el.weightBadge.style.display = 'none';
+    if (el.btnQuickWeight) el.btnQuickWeight.style.display = 'none';
+  }
+
+  if (el.locGroup) {
+    el.locGroup.style.display = locationEnabled ? '' : 'none';
+  }
+
+  document.querySelectorAll('#btnPomodoro, .btn-pomodoro').forEach((btn) => {
+    btn.style.display = pomodoroEnabled ? '' : 'none';
+  });
+  if (el.hamburgerMenuContent) {
+    el.hamburgerMenuContent
+      .querySelectorAll('[data-command="pomodoro_timer"], [data-command="pomodoro_focus"]')
+      .forEach((row) => {
+        row.style.display = pomodoroEnabled ? '' : 'none';
+      });
+  }
+  if (!pomodoroEnabled && typeof togglePomodoroWidget === 'function') {
+    togglePomodoroWidget(false);
+  }
+
   if (!data.week) {
     if (el.todayTasksList) {
       el.todayTasksList.innerHTML = `<div class="empty-state">${data.message || 'No hay semana activa.'}</div>`;
@@ -1959,7 +1512,10 @@ function renderHub(data) {
     }
   }
 
-  if (el.weightBadge) {
+  if (!weightEnabled) {
+    if (el.weightBadge) el.weightBadge.style.display = 'none';
+    if (el.btnQuickWeight) el.btnQuickWeight.style.display = 'none';
+  } else if (el.weightBadge) {
     if (data.week.weight) {
       el.weightBadge.textContent = `⚖️ ${data.week.weight} kg`;
       el.weightBadge.style.display = 'inline-block';
@@ -2012,10 +1568,15 @@ function renderHub(data) {
       // Clic en el botón/emoji de ubicación abre el selector de ubicación y aclaración
       const locBtn = chip.querySelector('.day-loc-btn');
       if (locBtn) {
-        locBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          toggleLocationPopover(day.day_number, day.location_emoji || '🏠', locBtn, noteText);
-        });
+        if (!locationEnabled) {
+          locBtn.style.display = 'none';
+        } else {
+          locBtn.style.display = '';
+          locBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleLocationPopover(day.day_number, day.location_emoji || '🏠', locBtn, noteText);
+          });
+        }
       }
 
       el.daysStrip.appendChild(chip);
@@ -2487,53 +2048,6 @@ function renderNotesList(notes) {
   setupDragAndDropForContainer(el.notesContainer, 'notes', null);
 }
 
-function parseDefinitionDisplay(def) {
-  let raw = (def.id || '').trim();
-  if (raw.startsWith('[') && raw.endsWith(']')) {
-    raw = raw.slice(1, -1).trim();
-  }
-
-  let icon = '🔗';
-  let badgeType = 'link';
-  let code = raw;
-
-  if (raw.includes('🎫')) {
-    icon = '🎫';
-    badgeType = 'jira';
-    code = raw.replace(/🎫/g, '').trim();
-  } else if (raw.includes('📊')) {
-    icon = '📊';
-    badgeType = 'dashboard';
-    code = raw.replace(/📊/g, '').trim();
-  } else if (raw.includes('🤖') || raw.includes('🧠') || raw.includes('🥑')) {
-    icon = '🤖';
-    badgeType = 'ai';
-    code = raw.replace(/[🤖🧠🥑]/gu, '').trim();
-  } else if (/^[A-Za-z0-9]+-\d+$/i.test(code)) {
-    icon = '🎫';
-    badgeType = 'jira';
-  } else {
-    const mEmoji = raw.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.*)$/u);
-    if (mEmoji && mEmoji[2]) {
-      icon = mEmoji[1];
-      code = mEmoji[2].trim();
-    }
-  }
-
-  let title = (def.title || '').trim();
-  if (title.startsWith('[') && title.endsWith(']')) {
-    title = title.slice(1, -1).trim();
-  }
-  title = title.replace(/[🎫📊🤖🧠🥑]/gu, '').trim();
-  if (icon && icon !== '🔗' && title.startsWith(icon)) {
-    title = title.slice(icon.length).trim();
-  }
-
-  const showTitle = Boolean(title && title.toLowerCase() !== code.toLowerCase());
-
-  return { icon, badgeType, code, showTitle, title };
-}
-
 function renderDefinitionsList(definitions) {
   if (!el.definitionsContainer) return;
   el.definitionsContainer.innerHTML = '';
@@ -2683,17 +2197,6 @@ function renderDefinitionsList(definitions) {
 // ---------------------------------------------------------------------------
 // Acciones de Creación (Tareas, Notas y Definiciones)
 // ---------------------------------------------------------------------------
-// Helper de escape HTML
-function escapeHtml(text) {
-  if (!text) return '';
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 function renderTopicsList(topics) {
   if (!el.topicsContainer) return;
   el.topicsContainer.innerHTML = '';
@@ -2852,231 +2355,6 @@ function closeModal() {
     el.appModalOverlay.classList.remove('vs-settings-overlay');
     el.appModalOverlay.style.display = 'none';
   }
-}
-
-const EDIT_ICON_SVG = `<svg class="icon-edit-square" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>`;
-
-function combineDescriptionAndSubtasks(descText, subtaskLines) {
-  const cleanDesc = (descText || '')
-    .split(/\r?\n/)
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim().length > 0);
-  const subs = Array.isArray(subtaskLines) ? subtaskLines.filter((l) => l.trim().length > 0) : [];
-  const combined = [...cleanDesc, ...subs];
-  return combined.length > 0 ? combined.join('\n') : null;
-}
-
-function createSubtasksEditor(containerEl, initialSubtasks = []) {
-  if (!containerEl) return { getLines: () => [] };
-  containerEl.innerHTML = `
-    <div class="subtasks-editor-header">
-      <span class="subtasks-editor-label">Subtareas</span>
-      <button type="button" class="btn-add-subtask-plus" title="Añadir subtarea">+</button>
-    </div>
-    <div class="subtasks-editor-rows"></div>
-  `;
-  const rowsEl = containerEl.querySelector('.subtasks-editor-rows');
-  const btnAdd = containerEl.querySelector('.btn-add-subtask-plus');
-
-  const addRow = (text = '', done = false, focusInput = false) => {
-    const row = document.createElement('div');
-    row.className = 'subtask-editor-row';
-    row.innerHTML = `
-      <input type="checkbox" class="subtask-editor-chk" ${done ? 'checked' : ''} title="Marcar completada">
-      <input type="text" class="edit-input subtask-editor-input" value="${escapeHtml(text)}" placeholder="Paso o subtarea...">
-      <button type="button" class="btn-remove-subtask" title="Quitar subtarea">✕</button>
-    `;
-    const input = row.querySelector('.subtask-editor-input');
-    row.querySelector('.btn-remove-subtask').addEventListener('click', (e) => {
-      e.stopPropagation();
-      row.remove();
-    });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        e.stopPropagation();
-        addRow('', false, true);
-      }
-    });
-    rowsEl.appendChild(row);
-    if (focusInput) input.focus();
-  };
-
-  (initialSubtasks || []).forEach((s) => addRow(s.text || '', Boolean(s.done), false));
-  btnAdd.addEventListener('click', (e) => {
-    e.stopPropagation();
-    addRow('', false, true);
-  });
-
-  return {
-    getLines: () => {
-      const lines = [];
-      rowsEl.querySelectorAll('.subtask-editor-row').forEach((row) => {
-        const txt = (row.querySelector('.subtask-editor-input')?.value || '').trim();
-        if (!txt) return;
-        const done = Boolean(row.querySelector('.subtask-editor-chk')?.checked);
-        lines.push(`[${done ? 'x' : ' '}] ${txt.replace(/^\[[ xX]\]\s*/, '')}`);
-      });
-      return lines;
-    }
-  };
-}
-
-function createInlineDefCreator(containerEl, titleInput) {
-  if (!containerEl) return { ensurePendingDefinition: async () => {} };
-  containerEl.innerHTML = `
-    <div class="subtasks-editor-header">
-      <span class="subtasks-editor-label">Definición / enlace</span>
-      <button type="button" class="btn-add-subtask-plus btn-toggle-inline-def" title="Crear y vincular definición">+</button>
-    </div>
-    <div class="inline-def-box hidden">
-      <div class="inline-def-inputs">
-        <input type="text" class="edit-input inline-def-code" placeholder="Código o Ticket (ej: [🎫EXP-123] o 📂DOCS)" autocomplete="off">
-        <input type="text" class="edit-input inline-def-url" placeholder="URL (https://...)" autocomplete="off">
-      </div>
-      <div class="inline-def-actions">
-        <button type="button" class="btn-edit-save btn-save-inline-def">Añadir al título ✓</button>
-      </div>
-    </div>
-  `;
-
-  const toggleBtn = containerEl.querySelector('.btn-toggle-inline-def');
-  const box = containerEl.querySelector('.inline-def-box');
-  const codeInput = containerEl.querySelector('.inline-def-code');
-  const urlInput = containerEl.querySelector('.inline-def-url');
-  const saveBtn = containerEl.querySelector('.btn-save-inline-def');
-
-  toggleBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isHidden = box.classList.toggle('hidden');
-    toggleBtn.textContent = isHidden ? '+' : '−';
-    if (!isHidden) codeInput.focus();
-  });
-
-  if (urlInput && codeInput) {
-    urlInput.addEventListener('input', () => {
-      const ticket = extractJiraTicketFromUrl(urlInput.value.trim());
-      if (ticket) {
-        const curCode = codeInput.value.trim();
-        if (!curCode || curCode.startsWith('[🎫') || !curCode.includes('[')) {
-          codeInput.value = `[🎫${ticket}]`;
-        }
-      }
-    });
-  }
-
-  const createAndLinkDef = async (silentIfEmpty = false) => {
-    let code = (codeInput.value || '').trim();
-    const url = (urlInput.value || '').trim();
-    if (!code && !url) {
-      if (!silentIfEmpty) codeInput.focus();
-      return null;
-    }
-    if (!code && url) {
-      const ticketFromUrl = extractJiraTicketFromUrl(url);
-      if (ticketFromUrl) code = `[🎫${ticketFromUrl}]`;
-    }
-    if (!code) {
-      if (!silentIfEmpty) showToast('Indica el código o ticket de la definición', 'error');
-      return null;
-    }
-    if (!code.startsWith('[') || !code.endsWith(']')) {
-      const ticketInCode = extractJiraTicketFromUrl(code);
-      if (ticketInCode) {
-        code = `[🎫${ticketInCode}]`;
-      } else {
-        const cleanTicket = code.replace(/[\[\]🎫]/g, '').trim();
-        code = /^[A-Za-z][A-Za-z0-9_]*-\d+$/i.test(cleanTicket)
-          ? `[🎫${cleanTicket.toUpperCase()}]`
-          : `[${code.replace(/^\[|\]$/g, '').trim()}]`;
-      }
-    }
-
-    saveBtn.disabled = true;
-    try {
-      const res = await fetch('/api/definitions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          vault: state.currentVault,
-          id: code,
-          code,
-          url,
-          year: state.activeYear,
-          week: state.activeWeekNumber
-        })
-      });
-      if (!res.ok) throw new Error('No se pudo crear la definición');
-      const data = await res.json();
-      const createdId = (data.definition && data.definition.id) || code;
-      if (state.hubData && Array.isArray(state.hubData.definitions)) {
-        if (!state.hubData.definitions.some((d) => d.id === createdId)) {
-          state.hubData.definitions.push({ id: createdId, url: (data.definition && data.definition.url) || url, title: createdId });
-        }
-      }
-      if (titleInput && !titleInput.value.includes(createdId)) {
-        const cur = titleInput.value.trim();
-        titleInput.value = cur ? `${cur} ${createdId}` : createdId;
-      }
-      codeInput.value = '';
-      urlInput.value = '';
-      box.classList.add('hidden');
-      toggleBtn.textContent = '+';
-      if (!silentIfEmpty) showToast(`Definición ${createdId} creada y vinculada`, 'success');
-      return createdId;
-    } catch (err) {
-      console.error('Error creando definición inline:', err);
-      showToast('Error al crear la definición', 'error');
-      return null;
-    } finally {
-      saveBtn.disabled = false;
-    }
-  };
-
-  saveBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    createAndLinkDef(false);
-  });
-
-  [codeInput, urlInput].forEach((inp) => {
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        e.stopPropagation();
-        createAndLinkDef(false);
-      }
-    });
-  });
-
-  return {
-    ensurePendingDefinition: () => createAndLinkDef(true)
-  };
-}
-
-function parseTaskDescriptionLines(description) {
-  if (!description) return [];
-  const rawLines = String(description).split('\n');
-  const items = [];
-  rawLines.forEach((rawLine, idx) => {
-    const trimmed = rawLine.trim();
-    if (!trimmed) return;
-    const mSub = trimmed.match(/^\[([ xX])\]\s*(.*)$/);
-    if (mSub) {
-      items.push({
-        isSubtask: true,
-        done: mSub[1].toLowerCase() === 'x',
-        text: mSub[2],
-        lineIndex: idx
-      });
-    } else {
-      items.push({
-        isSubtask: false,
-        text: trimmed,
-        lineIndex: idx
-      });
-    }
-  });
-  return items;
 }
 
 async function saveTaskDescription(task, newDescription) {
@@ -5607,13 +4885,6 @@ async function fetchVaultProjectsList() {
   } catch (err) {
     return [];
   }
-}
-
-function isProjectSelectable(project, selectedProjectId = null) {
-  if (!project || !project.id || project.id === 'POR_ASIGNAR') return false;
-  if (selectedProjectId && project.id === selectedProjectId) return true;
-  const st = (project.status || 'active').toLowerCase();
-  return st === 'active';
 }
 
 function buildProjectOnlyOptionsHtml(projects, selectedProjectId = null) {

@@ -68,6 +68,14 @@
     }
   ];
 
+  // Feature flags por defecto cuando data/config.yaml no está presente o no los define
+  const DEFAULT_FEATURE_FLAGS = {
+    bitacoras_enabled: true,
+    weight: true,
+    location: true,
+    pomodoro: true
+  };
+
   // ===========================================================================
   // 1. Codificación / Decodificación Base64 UTF-8 Segura
   // ===========================================================================
@@ -351,7 +359,8 @@
       const fullDir = this._resolvePath(vault, relDir);
       const encodedPath = this._encodeUriPath(fullDir);
       const branch = encodeURIComponent(vault.branch || 'main');
-      const endpoint = `/repos/${encodeURIComponent(vault.owner)}/${encodeURIComponent(vault.repo)}/contents/${encodedPath}?ref=${branch}`;
+      const contentsPath = encodedPath ? `/contents/${encodedPath}` : '/contents';
+      const endpoint = `/repos/${encodeURIComponent(vault.owner)}/${encodeURIComponent(vault.repo)}${contentsPath}?ref=${branch}`;
       try {
         const items = await this.request(endpoint, { method: 'GET' });
         return Array.isArray(items) ? items : [items];
@@ -822,6 +831,246 @@
       }
     }
     return Array.from(mergedMap.values());
+  }
+
+  function stripYamlCommentAndUnquote(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (s[0] === '"' || s[0] === "'") {
+      const quote = s[0];
+      let out = '';
+      for (let i = 1; i < s.length; i++) {
+        const ch = s[i];
+        if (quote === '"' && ch === '\\' && i + 1 < s.length) {
+          const next = s[i + 1];
+          if (next === '"' || next === '\\') {
+            out += next;
+            i++;
+            continue;
+          }
+        }
+        if (quote === "'" && ch === "'" && s[i + 1] === "'") {
+          out += "'";
+          i++;
+          continue;
+        }
+        if (ch === quote) {
+          return out;
+        }
+        out += ch;
+      }
+      return out;
+    }
+    return s.replace(/\s+#.*$/, '').trim();
+  }
+
+  function parseYamlBoolean(raw) {
+    const val = stripYamlCommentAndUnquote(raw).toLowerCase();
+    if (val === 'true' || val === 'yes' || val === 'on') return true;
+    if (val === 'false' || val === 'no' || val === 'off') return false;
+    return null;
+  }
+
+  function parseFeatureFlagsYaml(yamlText) {
+    const flags = Object.assign({}, DEFAULT_FEATURE_FLAGS);
+    if (!yamlText || typeof yamlText !== 'string') {
+      return flags;
+    }
+
+    const lines = yamlText.split(/\r?\n/);
+    let inFeatureFlags = false;
+    let sectionIndent = 0;
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = rawLine.search(/\S/);
+
+      if (inFeatureFlags && indent <= sectionIndent && !trimmed.startsWith('-')) {
+        inFeatureFlags = false;
+      }
+
+      if (!inFeatureFlags) {
+        const secMatch = trimmed.match(/^['"]?feature_flags['"]?\s*:\s*(.*)$/);
+        if (secMatch && indent === 0) {
+          const rest = stripYamlCommentAndUnquote(secMatch[1]);
+          if (rest.startsWith('{') && rest.endsWith('}')) {
+            const inner = rest.slice(1, -1).trim();
+            if (inner) {
+              inner.split(',').forEach((pair) => {
+                const cIdx = pair.indexOf(':');
+                if (cIdx > 0) {
+                  const k = stripYamlCommentAndUnquote(pair.slice(0, cIdx));
+                  const b = parseYamlBoolean(pair.slice(cIdx + 1));
+                  if (k && b !== null) flags[k] = b;
+                }
+              });
+            }
+            return flags;
+          }
+          inFeatureFlags = true;
+          sectionIndent = indent;
+        }
+        continue;
+      }
+
+      const colonIdx = trimmed.indexOf(':');
+      if (colonIdx > 0 && !trimmed.startsWith('-')) {
+        const key = stripYamlCommentAndUnquote(trimmed.slice(0, colonIdx));
+        const boolVal = parseYamlBoolean(trimmed.slice(colonIdx + 1));
+        if (key && boolVal !== null) {
+          flags[key] = boolVal;
+        }
+      }
+    }
+
+    return flags;
+  }
+
+  function parseMenuConfigYaml(yamlText) {
+    if (!yamlText || typeof yamlText !== 'string') {
+      return null;
+    }
+
+    const lines = yamlText.split(/\r?\n/);
+    const groups = [];
+    let inWebTopMenu = false;
+    let webTopMenuIndent = -1;
+    let inGroups = false;
+    let groupsKeyIndent = -1;
+    let groupIndent = -1;
+    let inItems = false;
+    let itemsKeyIndent = -1;
+    let itemIndent = -1;
+    let currentGroup = null;
+    let currentItem = null;
+
+    const applyField = (target, lineStr) => {
+      const colonIdx = lineStr.indexOf(':');
+      if (colonIdx <= 0) return false;
+      const key = stripYamlCommentAndUnquote(lineStr.slice(0, colonIdx));
+      const val = stripYamlCommentAndUnquote(lineStr.slice(colonIdx + 1));
+      if (key) {
+        target[key] = val;
+      }
+      return true;
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = rawLine.search(/\S/);
+
+      if (!inWebTopMenu) {
+        if (/^['"]?web_top_menu['"]?\s*:/.test(trimmed)) {
+          inWebTopMenu = true;
+          webTopMenuIndent = indent;
+        }
+        continue;
+      }
+
+      if (indent <= webTopMenuIndent && !trimmed.startsWith('-')) {
+        break;
+      }
+
+      if (!inGroups) {
+        const grpMatch = trimmed.match(/^['"]?groups['"]?\s*:\s*(.*)$/);
+        if (grpMatch) {
+          const rest = stripYamlCommentAndUnquote(grpMatch[1]);
+          if (rest === '[]') return null;
+          inGroups = true;
+          groupsKeyIndent = indent;
+        }
+        continue;
+      }
+
+      if (indent <= groupsKeyIndent && !trimmed.startsWith('-')) {
+        break;
+      }
+
+      if (trimmed === '-' || trimmed.startsWith('- ')) {
+        const rest = trimmed === '-' ? '' : trimmed.slice(2).trim();
+        if (!inItems || (groupIndent !== -1 && indent <= groupIndent)) {
+          inItems = false;
+          itemsKeyIndent = -1;
+          itemIndent = -1;
+          currentItem = null;
+          if (groupIndent === -1) groupIndent = indent;
+          currentGroup = { id: '', label: '', items: [] };
+          groups.push(currentGroup);
+          if (rest) {
+            applyField(currentGroup, rest);
+          }
+        } else if (currentGroup) {
+          if (itemIndent === -1) itemIndent = indent;
+          currentItem = { id: '', label: '', command: '' };
+          currentGroup.items.push(currentItem);
+          if (rest) {
+            applyField(currentItem, rest);
+          }
+        }
+        continue;
+      }
+
+      if (!currentGroup) continue;
+
+      if (inItems && currentItem && itemIndent !== -1 && indent > itemIndent) {
+        applyField(currentItem, trimmed);
+        continue;
+      }
+
+      if (indent > groupIndent) {
+        const itemsMatch = trimmed.match(/^['"]?items['"]?\s*:\s*(.*)$/);
+        if (itemsMatch) {
+          const rest = stripYamlCommentAndUnquote(itemsMatch[1]);
+          currentItem = null;
+          itemIndent = -1;
+          if (rest === '[]') {
+            inItems = false;
+            currentGroup.items = [];
+          } else {
+            inItems = true;
+            itemsKeyIndent = indent;
+          }
+          continue;
+        }
+        if (!inItems || (itemsKeyIndent !== -1 && indent <= itemsKeyIndent)) {
+          inItems = false;
+          applyField(currentGroup, trimmed);
+        }
+      }
+    }
+
+    const normalized = groups
+      .filter((g) => g && (g.id || g.label))
+      .map((g) => ({
+        id: g.id || g.label,
+        label: g.label || g.id,
+        items: (Array.isArray(g.items) ? g.items : [])
+          .filter((it) => it && (it.id || it.label || it.command))
+          .map((it) => ({
+            id: it.id || it.command || it.label,
+            label: it.label || it.id || it.command,
+            command: it.command || it.id || ''
+          }))
+      }));
+
+    return normalized.length > 0 ? normalized : null;
+  }
+
+  function buildConsolidatedMarkdown(title, subtitle, entryIcon, entries) {
+    const parts = [title, '', subtitle, ''];
+    for (const entry of entries) {
+      const body = String(entry.content || '').trim();
+      parts.push('---', '');
+      parts.push(`## ${entryIcon} ${entry.name}`);
+      parts.push('');
+      if (body) {
+        parts.push(body);
+        parts.push('');
+      }
+    }
+    return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
   }
 
   function getDefaultWorkCalendar(vaultType) {
@@ -1983,13 +2232,24 @@
 
     async getHubData(vault, { dayNumber = null, year = null, weekNumber = null } = {}) {
       // Paralelizar todas las lecturas independientes de GitHub REST (caché + deduplicación en vuelo)
-      const [weekRes, taskTypesRes, peopleRes, projectsRes, recurringRes, calendarRes] = await Promise.allSettled([
+      const [
+        weekRes,
+        taskTypesRes,
+        peopleRes,
+        projectsRes,
+        recurringRes,
+        calendarRes,
+        configRes,
+        menuConfigRes
+      ] = await Promise.allSettled([
         this.loadOrCreateWeek(vault, year, weekNumber),
         this.getTaskTypes(vault),
         this.getPeople(vault),
         GitHubRestClient.getFile(vault, 'data/tables/projects.yaml'),
         this.getRecurringTasks(vault),
-        this.getWorkCalendar(vault)
+        this.getWorkCalendar(vault),
+        GitHubRestClient.getFile(vault, 'data/config.yaml'),
+        GitHubRestClient.getFile(vault, 'data/menu_config.yaml')
       ]);
 
       if (weekRes.status === 'rejected') {
@@ -2008,6 +2268,15 @@
         ? recurringRes.value
         : [];
       const calConfig = calendarRes.status === 'fulfilled' ? calendarRes.value : null;
+      const configFile = configRes.status === 'fulfilled' ? configRes.value : null;
+      const menuConfigFile = menuConfigRes.status === 'fulfilled' ? menuConfigRes.value : null;
+      const featureFlags = parseFeatureFlagsYaml(configFile && configFile.content ? configFile.content : '');
+      const parsedMenu = (menuConfigFile && menuConfigFile.content)
+        ? parseMenuConfigYaml(menuConfigFile.content)
+        : null;
+      const topMenu = Array.isArray(parsedMenu) && parsedMenu.length > 0
+        ? parsedMenu
+        : DEFAULT_WEB_TOP_MENU;
 
       const now = new Date();
       const nowIso = getIsoWeekInfo(now);
@@ -2170,8 +2439,137 @@
         location_options: locationOptions,
         available_weeks: weekState.available_weeks || [],
         projects: hubProjects,
-        top_menu: DEFAULT_WEB_TOP_MENU
+        feature_flags: featureFlags,
+        top_menu: topMenu
       };
+    },
+
+    async _consolidateFiles(vault, {
+      filePattern,
+      validateOrder = null,
+      emptyMessage,
+      outputFile,
+      title,
+      subtitleBuilder,
+      entryIcon,
+      unitLabel,
+      countKey,
+      deleteSource = false,
+      invalidateWeekCache = false
+    }) {
+      const items = await GitHubRestClient.listContents(vault, '');
+      const matched = [];
+      for (const item of items) {
+        if (!item || (item.type && item.type !== 'file')) continue;
+        const m = String(item.name || '').match(filePattern);
+        if (!m) continue;
+        const orderKey = parseInt(m[1], 10);
+        if (validateOrder && !validateOrder(orderKey)) continue;
+        if (item.sha) {
+          GitHubRestClient.shaCache.set(GitHubRestClient._cacheKey(vault, item.name), item.sha);
+        }
+        matched.push({ name: item.name, sha: item.sha || null, orderKey });
+      }
+
+      if (matched.length === 0) {
+        return { success: false, message: emptyMessage };
+      }
+
+      matched.sort((a, b) => a.orderKey - b.orderKey);
+      const fetched = await Promise.all(
+        matched.map(async (entry) => {
+          const fileData = await GitHubRestClient.getFile(vault, entry.name);
+          return {
+            name: entry.name,
+            orderKey: entry.orderKey,
+            sha: (fileData && fileData.sha) || entry.sha || null,
+            content: (fileData && fileData.content) || ''
+          };
+        })
+      );
+
+      const mergedMd = buildConsolidatedMarkdown(
+        title,
+        subtitleBuilder(fetched.length),
+        entryIcon,
+        fetched
+      );
+
+      await GitHubRestClient.putFile(
+        vault,
+        outputFile,
+        mergedMd,
+        `chore(consolidate): merge ${fetched.length} ${unitLabel} into ${outputFile}`
+      );
+
+      if (deleteSource) {
+        for (const entry of fetched) {
+          await GitHubRestClient.deleteFile(
+            vault,
+            entry.name,
+            `chore(consolidate): delete ${entry.name} after consolidating ${outputFile}`,
+            entry.sha || null
+          );
+        }
+        if (invalidateWeekCache) {
+          this.activeWeekCache.delete(vault.id);
+        }
+      }
+
+      return {
+        success: true,
+        file: outputFile,
+        [countKey]: fetched.length
+      };
+    },
+
+    async consolidateMonth(vault, bodyObj = {}) {
+      const now = new Date();
+      const targetYear = bodyObj && bodyObj.year ? Number(bodyObj.year) : now.getFullYear();
+      const targetMonth = bodyObj && bodyObj.month ? Number(bodyObj.month) : (now.getMonth() + 1);
+      if (!Number.isInteger(targetYear) || !Number.isInteger(targetMonth) || targetMonth < 1 || targetMonth > 12) {
+        const err = new Error('Año o mes inválido para consolidación mensual.');
+        err.status = 400;
+        throw err;
+      }
+
+      const mm = String(targetMonth).padStart(2, '0');
+      return await this._consolidateFiles(vault, {
+        filePattern: new RegExp(`^\\[${targetYear}\\]\\[${mm}\\]Week(\\d+)\\.md$`),
+        emptyMessage: `No se encontraron bitácoras semanales para ${targetYear}-${mm}.`,
+        outputFile: `[${targetYear}][${mm}].md`,
+        title: `# Consolidado ${targetYear}-${mm}`,
+        subtitleBuilder: (n) => `> Consolidado mensual (${n} semana(s))`,
+        entryIcon: '📅',
+        unitLabel: 'week(s)',
+        countKey: 'weeks_merged',
+        deleteSource: Boolean(bodyObj && bodyObj.delete_source),
+        invalidateWeekCache: true
+      });
+    },
+
+    async consolidateYear(vault, bodyObj = {}) {
+      const now = new Date();
+      const targetYear = bodyObj && bodyObj.year ? Number(bodyObj.year) : now.getFullYear();
+      if (!Number.isInteger(targetYear)) {
+        const err = new Error('Año inválido para consolidación anual.');
+        err.status = 400;
+        throw err;
+      }
+
+      return await this._consolidateFiles(vault, {
+        filePattern: new RegExp(`^\\[${targetYear}\\]\\[(\\d{2})\\]\\.md$`),
+        validateOrder: (m) => m >= 1 && m <= 12,
+        emptyMessage: `No se encontraron consolidados mensuales ([${targetYear}][MM].md) para consolidar el año ${targetYear}.`,
+        outputFile: `[${targetYear}].md`,
+        title: `# Consolidado ${targetYear}`,
+        subtitleBuilder: (n) => `> Consolidado anual (${n} mes(es))`,
+        entryIcon: '🗓️',
+        unitLabel: 'month(s)',
+        countKey: 'months_merged',
+        deleteSource: Boolean(bodyObj && bodyObj.delete_source),
+        invalidateWeekCache: false
+      });
     },
 
     findTaskInWeek(weekState, taskId) {
@@ -2211,6 +2609,14 @@
         const weekParam = bodyObj && (bodyObj.week || bodyObj.week_number) ? Number(bodyObj.week || bodyObj.week_number) : null;
         const refreshed = await this.loadOrCreateWeek(vault, yearParam, weekParam);
         return { status: 'ok', success: true, synced: 1, file: refreshed.file, mode: 'github' };
+      }
+
+      // 2b. POST /api/consolidate/month y POST /api/consolidate/year
+      if (method === 'POST' && pathname === '/api/consolidate/month') {
+        return await this.consolidateMonth(vault, bodyObj || {});
+      }
+      if (method === 'POST' && pathname === '/api/consolidate/year') {
+        return await this.consolidateYear(vault, bodyObj || {});
       }
 
       // Obtener semana activa en memoria o cargarla
@@ -3254,6 +3660,7 @@
           notes: [],
           topics: [],
           definitions: [],
+          feature_flags: Object.assign({}, DEFAULT_FEATURE_FLAGS),
           top_menu: DEFAULT_WEB_TOP_MENU,
           message: '🔑 Configura tu Personal Access Token (PAT) de GitHub para leer y escribir en este repositorio privado.'
         });
@@ -3281,6 +3688,10 @@
   global.BracketsGitHub = {
     utf8ToBase64,
     base64ToUtf8,
+    parseFeatureFlagsYaml,
+    parseMenuConfigYaml,
+    DEFAULT_FEATURE_FLAGS,
+    DEFAULT_WEB_TOP_MENU,
     ConfigStore: GitHubConfigStore,
     RestClient: GitHubRestClient,
     MarkdownCodec: BitacoraMarkdownCodec,
