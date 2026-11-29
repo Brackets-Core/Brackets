@@ -1710,6 +1710,39 @@
       });
       const peopleData = Array.from(peopleMap.values()).sort((a, b) => a.handle.localeCompare(b.handle));
 
+      const projStatusMap = new Map();
+      try {
+        const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+        let curId = null;
+        pf.content.split(/\r?\n/).forEach((l) => {
+          const idM = l.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
+          if (idM) {
+            curId = idM[1].trim();
+            if (curId !== 'POR_ASIGNAR' && !projStatusMap.has(curId)) {
+              projStatusMap.set(curId, 'active');
+            }
+            return;
+          }
+          const stM = l.match(/^\s+status:\s*['"]?([A-Za-z_-]+)['"]?\s*$/);
+          if (stM && curId && curId !== 'POR_ASIGNAR') {
+            const rawSt = stM[1].trim().toLowerCase();
+            const normSt = (rawSt === 'completed' || rawSt === 'resolved' || rawSt === 'done')
+              ? 'resolved'
+              : ((rawSt === 'inactive' || rawSt === 'paused' || rawSt === 'archived') ? 'inactive' : 'active');
+            projStatusMap.set(curId, normSt);
+          }
+        });
+      } catch (_) {}
+      const statusOrder = { active: 0, inactive: 1, resolved: 2 };
+      const hubProjects = Array.from(projSet)
+        .filter((code) => code && code !== 'POR_ASIGNAR')
+        .map((code) => ({
+          id: code,
+          name: code,
+          status: projStatusMap.get(code) || 'active'
+        }))
+        .sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) || a.id.localeCompare(b.id));
+
       return {
         vault: {
           name: vault.name,
@@ -1739,7 +1772,7 @@
         definitions: weekState.definitions,
         people: peopleData,
         available_weeks: weekState.available_weeks || [],
-        projects: Array.from(projSet).map((code) => ({ id: code, name: code })),
+        projects: hubProjects,
         top_menu: DEFAULT_WEB_TOP_MENU
       };
     },
@@ -2329,24 +2362,37 @@
 
       // 13. Proyectos Resumen: GET /api/projects
       if (pathname === '/api/projects' && method === 'GET') {
+        const normProjStatus = (raw) => {
+          const s = String(raw || 'active').trim().toLowerCase();
+          if (s === 'resolved' || s === 'resuelto' || s === 'completed' || s === 'done') return 'resolved';
+          if (s === 'inactive' || s === 'inactivo' || s === 'paused' || s === 'archived') return 'inactive';
+          return 'active';
+        };
         const map = new Map();
         try {
           const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
           let curId = null;
-          let curName = null;
           pf.content.split(/\r?\n/).forEach((l) => {
             const idM = l.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
             if (idM) {
               curId = idM[1].trim();
-              curName = curId;
+              if (curId === 'POR_ASIGNAR') {
+                curId = null;
+                return;
+              }
               if (!map.has(curId)) {
-                map.set(curId, { id: curId, name: curName, total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
+                map.set(curId, { id: curId, name: curId, status: 'active', total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
               }
               return;
             }
             const nameM = l.match(/^\s+name:\s*['"]?(.*?)['"]?\s*$/);
             if (nameM && curId && map.has(curId)) {
               map.get(curId).name = nameM[1].trim() || curId;
+              return;
+            }
+            const stM = l.match(/^\s+status:\s*['"]?([A-Za-z_-]+)['"]?\s*$/);
+            if (stM && curId && map.has(curId)) {
+              map.get(curId).status = normProjStatus(stM[1]);
             }
           });
         } catch (_) {}
@@ -2354,8 +2400,9 @@
         const allTasks = [...weekState.week_tasks, ...weekState.days.flatMap((d) => d.tasks)];
         for (const t of allTasks) {
           const pid = t.project_id || 'GENERAL';
+          if (pid === 'POR_ASIGNAR') continue;
           if (!map.has(pid)) {
-            map.set(pid, { id: pid, name: pid, total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
+            map.set(pid, { id: pid, name: pid, status: 'active', total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
           }
           const entry = map.get(pid);
           entry.total_tasks++;
@@ -2365,7 +2412,44 @@
         map.forEach((v) => {
           v.progress_pct = v.total_tasks > 0 ? Math.round((v.done_tasks / v.total_tasks) * 100) : 0;
         });
-        return { projects: Array.from(map.values()) };
+        const order = { active: 0, inactive: 1, resolved: 2 };
+        const projects = Array.from(map.values()).sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.id.localeCompare(b.id));
+        return { projects, total_projects: projects.length };
+      }
+
+      const mProj = pathname.match(/^\/api\/projects\/([^/]+)$/);
+      if (mProj && method === 'PATCH') {
+        const rawId = decodeURIComponent(mProj[1]).trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
+        const rawStatus = String(bodyObj.status || 'active').trim().toLowerCase();
+        const normStatus = (rawStatus === 'resolved' || rawStatus === 'resuelto' || rawStatus === 'completed')
+          ? 'resolved'
+          : ((rawStatus === 'inactive' || rawStatus === 'inactivo' || rawStatus === 'paused' || rawStatus === 'archived') ? 'inactive' : 'active');
+        const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+        const lines = (pf.content || '').split(/\r?\n/);
+        let inTarget = false;
+        let updatedStatus = false;
+        for (let i = 0; i < lines.length; i++) {
+          const idM = lines[i].match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
+          if (idM) {
+            if (inTarget && !updatedStatus) {
+              lines.splice(i, 0, `  status: ${normStatus}`);
+              updatedStatus = true;
+              break;
+            }
+            inTarget = idM[1].trim().toUpperCase() === rawId;
+            continue;
+          }
+          if (inTarget && /^\s+status:\s*/.test(lines[i])) {
+            lines[i] = `  status: ${normStatus}`;
+            updatedStatus = true;
+            break;
+          }
+        }
+        if (inTarget && !updatedStatus) {
+          lines.push(`  status: ${normStatus}`);
+        }
+        await GitHubRestClient.putFile(vault, 'data/tables/projects.yaml', lines.join('\n'), `chore(project): set ${rawId} status=${normStatus}`);
+        return { success: true, project: { id: rawId, status: normStatus } };
       }
 
       if (pathname === '/api/projects' && method === 'POST') {

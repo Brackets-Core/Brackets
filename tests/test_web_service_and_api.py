@@ -941,6 +941,38 @@ class TestHttpServerIntegration(unittest.TestCase):
         )
         self.assertEqual(line_unassigned, "  - [ ] Sin proyecto")
 
+    def test_project_status_lifecycle(self):
+        """Verifica estados de proyecto (active, inactive, resolved), ordenación y PATCH /api/projects/<id>."""
+        self.service.create_project("HttpVault", project_id="PROJ_ACT", name="Activo")
+        self.service.create_project("HttpVault", project_id="PROJ_RES", name="Resuelto")
+        self.service.create_project("HttpVault", project_id="PROJ_INA", name="Inactivo")
+
+        patch_url = f"{self.base_url}/api/projects/PROJ_INA"
+        req_ina = urllib.request.Request(
+            patch_url,
+            data=json.dumps({"vault": "HttpVault", "status": "inactive"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PATCH",
+        )
+        with urllib.request.urlopen(req_ina) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(json.loads(resp.read().decode("utf-8"))["project"]["status"], "inactive")
+
+        req_res = urllib.request.Request(
+            f"{self.base_url}/api/projects/PROJ_RES",
+            data=json.dumps({"vault": "HttpVault", "status": "resolved"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PATCH",
+        )
+        with urllib.request.urlopen(req_res) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(json.loads(resp.read().decode("utf-8"))["project"]["status"], "resolved")
+
+        overview = self.service.get_projects_overview("HttpVault")
+        ids = [p["id"] for p in overview["projects"]]
+        self.assertLess(ids.index("PROJ_ACT"), ids.index("PROJ_INA"))
+        self.assertLess(ids.index("PROJ_INA"), ids.index("PROJ_RES"))
+
 
 if __name__ == "__main__":
     unittest.main()

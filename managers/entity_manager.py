@@ -301,9 +301,44 @@ class EntityManager:
     # -------------------------------------------------------------------------
     # Métodos de Negocio: Proyectos
     # -------------------------------------------------------------------------
-    def list_projects(self) -> List[Project]:
-        """Devuelve la lista de proyectos registrados ordenados por ID."""
-        return sorted(self.projects.values(), key=lambda p: p.id)
+    def list_projects(self, status: Optional[str] = None) -> List[Project]:
+        """Devuelve la lista de proyectos registrados ordenados por estado (activos primero) e ID."""
+        order = {"active": 0, "inactive": 1, "resolved": 2}
+        projects = list(self.projects.values())
+        if status:
+            norm_filter = self.normalize_project_status(status)
+            projects = [p for p in projects if self.normalize_project_status(p.status) == norm_filter]
+        return sorted(projects, key=lambda p: (order.get(self.normalize_project_status(p.status), 9), p.id))
+
+    def update_project_status(self, project_id: str, status: str) -> Optional[Project]:
+        """Actualiza el estado de un proyecto ('active', 'inactive', 'resolved')."""
+        pid = self.normalize_project_id(project_id)
+        if not pid or pid not in self.projects:
+            return None
+        proj = self.projects[pid]
+        proj.status = self.normalize_project_status(status)
+        self.save_projects()
+        return proj
+
+    VALID_PROJECT_STATUSES = ("active", "inactive", "resolved")
+    _PROJECT_STATUS_ALIASES = {
+        "active": "active",
+        "activo": "active",
+        "inactive": "inactive",
+        "inactivo": "inactive",
+        "paused": "inactive",
+        "archived": "inactive",
+        "resolved": "resolved",
+        "resuelto": "resolved",
+        "completed": "resolved",
+        "done": "resolved",
+    }
+
+    @classmethod
+    def normalize_project_status(cls, status: Optional[str]) -> str:
+        """Normaliza el estado de un proyecto a 'active', 'inactive' o 'resolved'."""
+        raw = (status or "active").strip().lower()
+        return cls._PROJECT_STATUS_ALIASES.get(raw, "active")
 
     @staticmethod
     def normalize_project_id(project_id: Optional[str]) -> Optional[str]:

@@ -717,6 +717,19 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
                     res = svc.update_idea_status(vault_identifier=vault, idea_id=idea_id, status=status)
                     return self._send_json(200, res)
 
+                # PATCH /api/projects/{project_id}
+                proj_match = re.match(r"^/api/projects/([^/]+)$", path)
+                if proj_match:
+                    project_id = urllib.parse.unquote(proj_match.group(1))
+                    res = svc.update_project(
+                        vault_identifier=body.get("vault"),
+                        project_id=project_id,
+                        status=body.get("status"),
+                        name=body.get("name"),
+                        description=body.get("description")
+                    )
+                    return self._send_json(200, res)
+
                 return self._send_json(404, {"error": f"Ruta PATCH no encontrada: {path}"})
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                 self.close_connection = True

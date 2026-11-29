@@ -532,7 +532,12 @@ class BracketsWebService:
 
         available_weeks = self._collect_available_weeks(vault_path, mgr)
         projects_list = [
-            {"id": p.id, "name": p.name, "description": p.description, "status": p.status}
+            {
+                "id": p.id,
+                "name": p.name,
+                "description": p.description,
+                "status": mgr.normalize_project_status(p.status)
+            }
             for p in mgr.list_projects()
             if p.id != "POR_ASIGNAR"
         ]
@@ -1929,17 +1934,22 @@ class BracketsWebService:
         mgr = self.get_entity_manager(vault_path)
         raw_metrics = mgr.get_all_projects_metrics()
 
+        order = {"active": 0, "inactive": 1, "resolved": 2}
         projects_serialized = []
         for pid, pdata in raw_metrics.get("projects", {}).items():
+            if pid == "POR_ASIGNAR":
+                continue
             proj_obj = pdata["project"]
+            norm_status = mgr.normalize_project_status(proj_obj.status)
             stats = pdata["stats"]
             projects_serialized.append({
                 "id": proj_obj.id,
                 "name": proj_obj.name,
                 "description": proj_obj.description,
-                "status": proj_obj.status,
+                "status": norm_status,
                 "stats": stats
             })
+        projects_serialized.sort(key=lambda p: (order.get(p["status"], 9), p["id"]))
 
         return {
             "total_projects": raw_metrics.get("total_projects", 0),
@@ -1967,6 +1977,38 @@ class BracketsWebService:
         mgr = self.get_entity_manager(vault_path)
         proj = mgr.ensure_project(project_id=project_id, name=name, description=description)
         if name and proj.name != name.strip():
+            proj.name = name.strip()
+        if description is not None:
+            proj.description = description.strip() if description.strip() else None
+        mgr.save_projects()
+        return {
+            "success": True,
+            "project": {
+                "id": proj.id,
+                "name": proj.name,
+                "description": proj.description,
+                "status": mgr.normalize_project_status(proj.status)
+            }
+        }
+
+    def update_project(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+        status: Optional[str] = None,
+        name: Optional[str] = None,
+        description: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Actualiza estado, nombre o descripción de un proyecto existente."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        pid = mgr.normalize_project_id(project_id)
+        if not pid or pid not in mgr.projects:
+            raise ValueError(f"Proyecto {project_id} no encontrado.")
+        proj = mgr.projects[pid]
+        if status is not None:
+            proj.status = mgr.normalize_project_status(status)
+        if name is not None and name.strip():
             proj.name = name.strip()
         if description is not None:
             proj.description = description.strip() if description.strip() else None

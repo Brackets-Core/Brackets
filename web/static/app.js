@@ -151,7 +151,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.1.0';
+const APP_PWA_VERSION = 'v2.2.0';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -4633,36 +4633,94 @@ async function openManageRecurringModal() {
   }
 }
 
-async function openProjectsOverviewModal() {
+async function openProjectsOverviewModal(activeFilter = 'all') {
   openModal('📊 Estado Global de Proyectos y Métricas', `<div>Calculando métricas...</div>`);
   try {
     const res = await fetch(`/api/projects?vault=${encodeURIComponent(state.currentVault || '')}`);
     const data = await res.json();
-    const projects = data.projects || [];
+    const allProjects = data.projects || [];
+    const normStatus = (st) => {
+      const s = String(st || 'active').toLowerCase();
+      if (s === 'resolved' || s === 'completed' || s === 'done') return 'resolved';
+      if (s === 'inactive' || s === 'paused' || s === 'archived') return 'inactive';
+      return 'active';
+    };
 
-    const projRows = projects.map((p) => {
-      const s = p.stats || {};
-      return `
-        <div class="modal-list-item" style="flex-direction:column;align-items:stretch;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <div>
-              <strong>📁 ${escapeHtml(p.id)}</strong>
-              <span style="color:var(--text-muted);font-size:0.8rem;margin-left:6px;">${escapeHtml(p.name || '')}</span>
+    const counts = {
+      all: allProjects.length,
+      active: allProjects.filter((p) => normStatus(p.status) === 'active').length,
+      inactive: allProjects.filter((p) => normStatus(p.status) === 'inactive').length,
+      resolved: allProjects.filter((p) => normStatus(p.status) === 'resolved').length
+    };
+
+    const renderList = (filterVal) => {
+      const filtered = filterVal === 'all'
+        ? allProjects
+        : allProjects.filter((p) => normStatus(p.status) === filterVal);
+
+      const projRows = filtered.map((p) => {
+        const s = p.stats || {};
+        const st = normStatus(p.status);
+        return `
+          <div class="modal-list-item proj-card-${st}" style="flex-direction:column;align-items:stretch;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div style="min-width:0;flex:1;">
+                <strong>📁 ${escapeHtml(p.id)}</strong>
+                <span style="color:var(--text-muted);font-size:0.8rem;margin-left:6px;">${escapeHtml(p.name || '')}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <select class="edit-select proj-status-select" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
+                  <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
+                  <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
+                  <option value="resolved" ${st === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
+                </select>
+                <span style="font-family:var(--font-mono);font-size:0.8rem;font-weight:700;color:var(--success);">${s.completion_rate ?? p.progress_pct ?? 0}%</span>
+              </div>
             </div>
-            <span style="font-family:var(--font-mono);font-size:0.8rem;font-weight:700;color:var(--success);">${s.completion_rate || 0}%</span>
+            <div class="progress-bar-track">
+              <div class="progress-bar-fill" style="width:${Math.min(100, s.completion_rate ?? p.progress_pct ?? 0)}%;"></div>
+            </div>
+            <div style="display:flex;gap:12px;font-size:0.75rem;color:var(--text-muted);margin-top:4px;flex-wrap:wrap;">
+              <span>✅ Hechas: ${s.done_tasks ?? p.done_tasks ?? 0}</span>
+              <span>⏳ Pendientes: ${s.pending_tasks ?? p.pending_tasks ?? 0}</span>
+              <span>🗂️ En Backlog: ${s.backlog_tasks ?? p.backlog_count ?? 0}</span>
+              <span>💡 Ideas: ${s.total_ideas ?? 0}</span>
+            </div>
           </div>
-          <div class="progress-bar-track">
-            <div class="progress-bar-fill" style="width:${Math.min(100, s.completion_rate || 0)}%;"></div>
-          </div>
-          <div style="display:flex;gap:12px;font-size:0.75rem;color:var(--text-muted);margin-top:4px;">
-            <span>✅ Hechas: ${s.done_tasks || 0}</span>
-            <span>⏳ Pendientes: ${s.pending_tasks || 0}</span>
-            <span>🗂️ En Backlog: ${s.backlog_tasks || 0}</span>
-            <span>💡 Ideas: ${s.total_ideas || 0}</span>
-          </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      }).join('');
+
+      const listEl = document.getElementById('projectsOverviewList');
+      if (listEl) {
+        listEl.innerHTML = projRows || '<div class="empty-state">No hay proyectos en este estado.</div>';
+        listEl.querySelectorAll('.proj-status-select').forEach((sel) => {
+          sel.addEventListener('change', async () => {
+            const pid = sel.dataset.id;
+            const newStatus = sel.value;
+            sel.disabled = true;
+            try {
+              const patchRes = await fetch(`/api/projects/${encodeURIComponent(pid)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ vault: state.currentVault, status: newStatus })
+              });
+              if (patchRes.ok) {
+                showToast(`Proyecto ${pid} → ${newStatus}`, 'success');
+                await loadHub();
+                openProjectsOverviewModal(filterVal);
+              } else {
+                showToast('No se pudo actualizar el estado', 'error');
+              }
+            } catch (err) {
+              console.error('Error actualizando estado de proyecto:', err);
+              showToast('Error actualizando estado del proyecto', 'error');
+            } finally {
+              sel.disabled = false;
+            }
+          });
+        });
+      }
+    };
 
     el.modalBody.innerHTML = `
       <div class="modal-metric-grid">
@@ -4675,12 +4733,12 @@ async function openProjectsOverviewModal() {
           <div class="modal-metric-lbl">Tareas Hechas</div>
         </div>
         <div class="modal-metric-card">
-          <div class="modal-metric-val">${data.total_backlog || 0}</div>
-          <div class="modal-metric-lbl">En Backlog</div>
+          <div class="modal-metric-val">${counts.active}</div>
+          <div class="modal-metric-lbl">Proyectos Activos</div>
         </div>
         <div class="modal-metric-card">
-          <div class="modal-metric-val">${data.total_projects || 0}</div>
-          <div class="modal-metric-lbl">Proyectos</div>
+          <div class="modal-metric-val">${data.total_projects || counts.all}</div>
+          <div class="modal-metric-lbl">Total Proyectos</div>
         </div>
       </div>
       <div class="modal-section-title">Registrar Nuevo Proyecto</div>
@@ -4689,9 +4747,24 @@ async function openProjectsOverviewModal() {
         <input id="newProjName" class="edit-input" style="flex:1;" type="text" placeholder="Nombre descriptivo">
         <button id="btnCreateProj" class="btn-edit-save" type="button">➕ Crear</button>
       </div>
-      <div class="modal-section-title">Desglose por Proyecto</div>
-      <div class="modal-list">${projRows || '<div class="empty-state">No hay proyectos registrados.</div>'}</div>
+      <div class="proj-filter-bar">
+        <button type="button" class="proj-filter-btn ${activeFilter === 'all' ? 'active' : ''}" data-filter="all">Todos (${counts.all})</button>
+        <button type="button" class="proj-filter-btn ${activeFilter === 'active' ? 'active' : ''}" data-filter="active">🟢 Activos (${counts.active})</button>
+        <button type="button" class="proj-filter-btn ${activeFilter === 'inactive' ? 'active' : ''}" data-filter="inactive">⏸️ Inactivos (${counts.inactive})</button>
+        <button type="button" class="proj-filter-btn ${activeFilter === 'resolved' ? 'active' : ''}" data-filter="resolved">✅ Resueltos (${counts.resolved})</button>
+      </div>
+      <div id="projectsOverviewList" class="modal-list"></div>
     `;
+
+    renderList(activeFilter);
+
+    el.modalBody.querySelectorAll('.proj-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.dataset.filter;
+        el.modalBody.querySelectorAll('.proj-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        renderList(f);
+      });
+    });
 
     document.getElementById('btnCreateProj').addEventListener('click', async () => {
       const pid = document.getElementById('newProjId').value.trim();
@@ -4704,7 +4777,7 @@ async function openProjectsOverviewModal() {
       });
       if (r.ok) {
         showToast(`Proyecto ${pid.toUpperCase()} registrado`, 'success');
-        openProjectsOverviewModal();
+        openProjectsOverviewModal(activeFilter);
         loadHub();
       }
     });
@@ -5786,10 +5859,17 @@ async function fetchVaultProjectsList() {
   }
 }
 
+function isProjectSelectable(project, selectedProjectId = null) {
+  if (!project || !project.id || project.id === 'POR_ASIGNAR') return false;
+  if (selectedProjectId && project.id === selectedProjectId) return true;
+  const st = (project.status || 'active').toLowerCase();
+  return st === 'active';
+}
+
 function buildProjectOnlyOptionsHtml(projects, selectedProjectId = null) {
   let html = '<option value="">📁 Proyecto (opcional o #[TAG])</option>';
   (projects || []).forEach((p) => {
-    if (!p || !p.id) return;
+    if (!isProjectSelectable(p, selectedProjectId)) return;
     const label = p.name && p.name !== p.id ? `${p.id} — ${p.name}` : p.id;
     const sel = selectedProjectId && selectedProjectId === p.id ? 'selected' : '';
     html += `<option value="${escapeHtml(p.id)}" ${sel}>📁 ${escapeHtml(label)}</option>`;
@@ -5813,11 +5893,10 @@ function buildAssociationOptionsHtml(topics, projects, selectedTopicId = null, s
     html += '</optgroup>';
   }
 
-  const projList = Array.isArray(projects) ? projects : [];
+  const projList = (Array.isArray(projects) ? projects : []).filter((p) => isProjectSelectable(p, selectedProjectId));
   if (projList.length > 0) {
-    html += '<optgroup label="📁 Proyectos">';
+    html += '<optgroup label="📁 Proyectos activos">';
     projList.forEach((p) => {
-      if (!p || !p.id) return;
       const label = p.name && p.name !== p.id ? `${p.id} — ${p.name}` : p.id;
       const sel = !selectedTopicId && selectedProjectId && selectedProjectId === p.id ? 'selected' : '';
       html += `<option value="project:${escapeHtml(p.id)}" ${sel}>📁 ${escapeHtml(label)}</option>`;
