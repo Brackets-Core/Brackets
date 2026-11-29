@@ -34,8 +34,10 @@
   }
 
   function getTaskTimeMinutes(vaultId, taskId) {
+    const vid = typeof vaultId === 'object' && vaultId ? vaultId.id : vaultId;
+    if (!vid || !taskId) return 0;
     const map = loadTaskTimeMap();
-    const val = Number(map[`${vaultId}:${taskId}`]);
+    const val = Number(map[`${vid}:${taskId}`]);
     return Number.isFinite(val) && val > 0 ? val : 0;
   }
 
@@ -1938,6 +1940,325 @@
   };
 
   // ===========================================================================
+  // 5b. Helpers de Proyectos, Backlog, Ideas y Renderizado de Páginas [Main.md]
+  // ===========================================================================
+  const IDEAS_FILE = '[🧩GENERAL]🧠Ideas.md';
+  const BACKLOG_FILE = '[📋PROJECTS]✅BackLog.md';
+
+  function normProj(projectId) {
+    const s = String(projectId || '').trim().toUpperCase();
+    return s || 'GENERAL';
+  }
+
+  function normalizeProjectStatus(raw) {
+    const s = String(raw || 'active').trim().toLowerCase();
+    if (s === 'resolved' || s === 'resuelto' || s === 'completed' || s === 'done') return 'resolved';
+    if (s === 'inactive' || s === 'inactivo' || s === 'paused' || s === 'archived') return 'inactive';
+    return 'active';
+  }
+
+  function getProjectPageFilename(projectId) {
+    return `[📋PROJECTS][${String(projectId || '').trim().toUpperCase()}]Main.md`;
+  }
+
+  function parseProjectsYaml(yamlContent) {
+    const projects = [];
+    const byId = new Map();
+    let cur = null;
+
+    String(yamlContent || '').split(/\r?\n/).forEach((line) => {
+      const idM = line.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
+      if (idM) {
+        const rawId = idM[1].trim();
+        if (rawId === 'POR_ASIGNAR') {
+          cur = null;
+          return;
+        }
+        const normId = rawId.toUpperCase();
+        if (!byId.has(normId)) {
+          cur = { id: normId, name: normId, description: null, status: 'active' };
+          byId.set(normId, cur);
+          projects.push(cur);
+        } else {
+          cur = byId.get(normId);
+        }
+        return;
+      }
+      if (!cur) return;
+
+      const nameM = line.match(/^\s+name:\s*['"]?(.*?)['"]?\s*$/);
+      if (nameM) {
+        const val = nameM[1].trim();
+        if (val && val !== 'null' && val !== '~') {
+          cur.name = val;
+        }
+        return;
+      }
+
+      const descM = line.match(/^\s+description:\s*(.+?)\s*$/);
+      if (descM) {
+        let val = descM[1].trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        cur.description = (!val || val === 'null' || val === '~') ? null : val;
+        return;
+      }
+
+      const stM = line.match(/^\s+status:\s*['"]?([A-Za-z_-]+)['"]?\s*$/);
+      if (stM) {
+        cur.status = normalizeProjectStatus(stM[1]);
+      }
+    });
+
+    return projects;
+  }
+
+  function parseIdeasMarkdown(mdText) {
+    const ideas = [];
+    let curProj = 'GENERAL';
+    String(mdText || '').split(/\r?\n/).forEach((l, idx) => {
+      const s = l.trim();
+      if (s.startsWith('## ')) {
+        curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
+        return;
+      }
+      const m = l.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
+      if (m && m[3].trim()) {
+        const rawTitle = m[3].trim();
+        const isChecked = m[2].toLowerCase() === 'x';
+        let status = 'evaluating';
+        let cleanTitle = rawTitle;
+        if (isChecked) {
+          status = 'accepted';
+          cleanTitle = rawTitle.replace(/^~~(.*)~~$/, '$1').trim();
+        } else if (/^~~.+~~$/.test(rawTitle)) {
+          status = 'discarded';
+          cleanTitle = rawTitle.replace(/~~/g, '').trim();
+        }
+        ideas.push({
+          id: `IDEA-${ideas.length + 1}`,
+          lineIndex: idx,
+          indent: m[1] || '',
+          title: cleanTitle,
+          status,
+          project_id: curProj,
+          content: []
+        });
+      }
+    });
+    return ideas;
+  }
+
+  function parseBacklogMarkdown(mdText) {
+    const items = [];
+    let curProj = 'GENERAL';
+    String(mdText || '').split(/\r?\n/).forEach((line, idx) => {
+      const s = line.trim();
+      if (s.startsWith('## ')) {
+        curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
+        return;
+      }
+      const m = s.match(/^-\s*\[\s\]\s*(.*)$/);
+      if (m && m[1].trim()) {
+        items.push({
+          id: `BL-${idx + 1}`,
+          lineIndex: idx,
+          title: m[1].trim(),
+          project_id: curProj,
+          premoji: '📋',
+          status: 'pending'
+        });
+      }
+    });
+    return items;
+  }
+
+  function collectProjectDefinitions(definitions, projectObj, topics, tasks, notes, ideas) {
+    const corpus = [];
+    if (projectObj && projectObj.name) corpus.push(projectObj.name);
+    if (projectObj && projectObj.description) corpus.push(projectObj.description);
+    for (const top of topics || []) {
+      if (top && top.title) corpus.push(top.title);
+    }
+    for (const t of tasks || []) {
+      if (t && t.title) corpus.push(t.title);
+      if (t && t.description) corpus.push(t.description);
+    }
+    for (const n of notes || []) {
+      if (n && n.title) corpus.push(n.title);
+      if (n && Array.isArray(n.content)) {
+        for (const line of n.content) {
+          if (line) corpus.push(line);
+        }
+      }
+    }
+    for (const idea of ideas || []) {
+      if (idea && idea.title) corpus.push(idea.title);
+      if (idea && Array.isArray(idea.content)) {
+        for (const line of idea.content) {
+          if (line) corpus.push(line);
+        }
+      }
+    }
+
+    const fullText = corpus.join(' ');
+    const matched = [];
+    for (const d of definitions || []) {
+      if (!d || !d.id) continue;
+      const cleanKey = d.id.replace(/[\[\]🎫]/g, '').trim();
+      if (fullText.includes(d.id) || (cleanKey && fullText.includes(cleanKey))) {
+        matched.push({
+          id: d.id,
+          url: d.url,
+          title: d.title || null,
+          type: d.type || 'link'
+        });
+      }
+    }
+    return matched;
+  }
+
+  function extractProjectDocumentationBody(existingContent) {
+    if (!existingContent) return '';
+    const lines = String(existingContent).split(/\r?\n/);
+    let inDoc = false;
+    const bodyLines = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^##\s+(?:📖\s*)?Documentaci[oó]n\s*$/i.test(trimmed)) {
+        inDoc = true;
+        continue;
+      }
+      if (inDoc && /^##\s+/.test(trimmed)) {
+        break;
+      }
+      if (inDoc) {
+        bodyLines.push(line);
+      }
+    }
+    return bodyLines.join('\n').trim();
+  }
+
+  function renderProjectPageMarkdown(projectObj, detail, existingContent = '') {
+    const proj = projectObj || {};
+    const projId = String(proj.id || '').trim().toUpperCase() || 'GENERAL';
+    const projName = proj.name || projId;
+    const projStatus = proj.status || 'active';
+    const stats = (detail && detail.stats) || {};
+    const topics = (detail && Array.isArray(detail.topics)) ? detail.topics : [];
+    const activeTasks = (detail && Array.isArray(detail.active_tasks)) ? detail.active_tasks : [];
+    const backlogTasks = (detail && Array.isArray(detail.backlog_tasks)) ? detail.backlog_tasks : [];
+    const notes = (detail && Array.isArray(detail.notes)) ? detail.notes : [];
+    const completedTasks = (detail && Array.isArray(detail.completed_tasks)) ? detail.completed_tasks : [];
+
+    const lines = [];
+    lines.push(`# 📁 ${projId} — ${projName}`);
+    lines.push(`> Estado: ${projStatus}`);
+    if (proj.description) {
+      const descText = String(proj.description).replace(/\r?\n/g, ' ').trim();
+      if (descText) {
+        lines.push(`> Descripción: ${descText}`);
+      }
+    }
+    lines.push(
+      `> Progreso: ${stats.completion_rate ?? 0}% (${stats.done_tasks ?? 0}/${stats.total_tasks ?? 0}) | Backlog: ${stats.backlog_tasks ?? backlogTasks.length} | 🍅 ${stats.total_pomodoro_minutes || 0} min`
+    );
+    lines.push('');
+
+    const formatTask = (t) => {
+      const isDone = t.status === 'done' || t.is_done;
+      const isCancelled = t.status === 'cancelled' || t.is_cancelled;
+      const checkbox = isDone ? '[x]' : '[ ]';
+      const premojiPart = t.premoji ? `${t.premoji} ` : '';
+      const rawTitle = `${premojiPart}${t.title || ''}`.trim();
+      const bodyTitle = isCancelled ? `~~${rawTitle}~~` : rawTitle;
+      const mins = Number(t.time_spent_minutes || 0);
+      const timePart = mins > 0 ? ` *(🍅 ${mins} min)*` : '';
+      let line = `- ${checkbox} ${bodyTitle}${timePart}`;
+      if (t.description) {
+        const descLines = String(t.description)
+          .split(/\r?\n/)
+          .map((d) => d.trim())
+          .filter(Boolean)
+          .map((d) => `  - ${d}`);
+        if (descLines.length > 0) {
+          line += `\n${descLines.join('\n')}`;
+        }
+      }
+      return line;
+    };
+
+    lines.push('## 🎯 Topics');
+    if (topics.length > 0) {
+      for (const top of topics) {
+        lines.push(`- ${top.title || ''}`);
+      }
+    } else {
+      lines.push('_Sin topics activos._');
+    }
+    lines.push('');
+
+    lines.push('## ⏳ Tareas en Curso');
+    if (activeTasks.length > 0) {
+      for (const t of activeTasks) {
+        lines.push(formatTask(t));
+      }
+    } else {
+      lines.push('_Sin tareas en curso._');
+    }
+    lines.push('');
+
+    lines.push('## 🗂️ Backlog');
+    if (backlogTasks.length > 0) {
+      for (const t of backlogTasks) {
+        lines.push(formatTask(t));
+      }
+    } else {
+      lines.push('_Sin tareas en backlog._');
+    }
+    lines.push('');
+
+    lines.push('## 📝 Notas');
+    if (notes.length > 0) {
+      for (const n of notes) {
+        lines.push(`### ${n.title || 'Nota'}`);
+        for (const b of n.content || []) {
+          lines.push(`- ${b}`);
+        }
+      }
+    } else {
+      lines.push('_Sin notas registradas._');
+    }
+    lines.push('');
+
+    lines.push('## ✅ Histórico Completadas');
+    if (completedTasks.length > 0) {
+      for (const t of completedTasks) {
+        lines.push(formatTask(t));
+      }
+    } else {
+      lines.push('_Sin tareas completadas._');
+    }
+    lines.push('');
+
+    const preservedDoc = extractProjectDocumentationBody(existingContent);
+    if (preservedDoc) {
+      lines.push('## 📖 Documentación');
+      lines.push('');
+      lines.push(preservedDoc);
+      lines.push('');
+    } else {
+      lines.push('## 📖 Documentación');
+      lines.push('');
+      lines.push('<!-- Documentación técnica y notas permanentes del proyecto (preservada al sincronizar) -->');
+      lines.push('');
+    }
+
+    return lines.join('\n').trim() + '\n';
+  }
+
+  // ===========================================================================
   // 6. Motor de Operaciones de Vault sobre GitHub API (GitHubVaultEngine)
   // ===========================================================================
   const GitHubVaultEngine = {
@@ -2628,6 +2949,222 @@
       return null;
     },
 
+    async getProjectsCatalog(vault) {
+      try {
+        const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+        return parseProjectsYaml(pf.content);
+      } catch (err) {
+        if (err && err.status && err.status !== 404) throw err;
+        return [];
+      }
+    },
+
+    async getIdeasList(vault) {
+      try {
+        const f = await GitHubRestClient.getFile(vault, IDEAS_FILE);
+        return parseIdeasMarkdown(f.content).map(({ id, title, status, project_id, content }) => ({
+          id,
+          title,
+          status,
+          project_id,
+          content
+        }));
+      } catch (err) {
+        if (err && err.status && err.status !== 404) throw err;
+        return [];
+      }
+    },
+
+    async getBacklogList(vault) {
+      try {
+        const f = await GitHubRestClient.getFile(vault, BACKLOG_FILE);
+        return parseBacklogMarkdown(f.content);
+      } catch (err) {
+        if (err && err.status && err.status !== 404) throw err;
+        return [];
+      }
+    },
+
+    async getProjectDetail(vault, rawProjectId, context = {}) {
+      const projectId = normProj(rawProjectId);
+      const mdFile = getProjectPageFilename(projectId);
+
+      const loadWeek = async () => {
+        if (context.weekState) return context.weekState;
+        const cached = this.activeWeekCache.get(vault.id);
+        if (cached) return cached;
+        return await this.loadOrCreateWeek(vault, null, null);
+      };
+
+      const loadMainOptional = async () => {
+        if (context.skipMainRead) return null;
+        try {
+          return await GitHubRestClient.getFile(vault, mdFile);
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const [projectsList, weekState, backlogItems, allIdeas] = await Promise.all([
+        context.projectsList ? Promise.resolve(context.projectsList) : this.getProjectsCatalog(vault),
+        loadWeek(),
+        context.backlogItems ? Promise.resolve(context.backlogItems) : this.getBacklogList(vault),
+        context.allIdeas ? Promise.resolve(context.allIdeas) : this.getIdeasList(vault),
+        loadMainOptional()
+      ]);
+
+      const projEntry = (projectsList || []).find((p) => normProj(p.id) === projectId);
+      const projectObj = {
+        id: projectId,
+        name: (projEntry && projEntry.name) || projectId,
+        description: (projEntry && projEntry.description) || null,
+        status: (projEntry && projEntry.status) || 'active',
+        md_file: mdFile
+      };
+
+      const attachTaskMeta = (t, extra = {}) => ({
+        ...t,
+        ...extra,
+        time_spent_minutes: getTaskTimeMinutes(vault.id, t.id)
+      });
+
+      const weekTasks = (weekState.week_tasks || []).map((t) =>
+        attachTaskMeta(t, { is_week_task: true, day_number: t.day_number ?? null })
+      );
+      const dayTasks = (weekState.days || []).flatMap((d) =>
+        (d.tasks || []).map((t) =>
+          attachTaskMeta(t, { is_week_task: false, day_number: d.day_number })
+        )
+      );
+
+      const activeTasks = [];
+      const completedTasks = [];
+      for (const t of [...weekTasks, ...dayTasks]) {
+        if (normProj(t.project_id) !== projectId) continue;
+        if (t.status === 'done' || t.is_done || t.status === 'cancelled' || t.is_cancelled) {
+          completedTasks.push(t);
+        } else {
+          activeTasks.push(t);
+        }
+      }
+
+      const backlogTasks = (backlogItems || [])
+        .filter((b) => normProj(b.project_id) === projectId)
+        .map((b) => attachTaskMeta(b));
+
+      const doneTasks = completedTasks.filter((t) => t.status === 'done' || t.is_done).length;
+      const cancelledTasks = completedTasks.filter((t) => t.status === 'cancelled' || t.is_cancelled).length;
+      const pendingTasks = activeTasks.length + backlogTasks.length;
+      const totalTasks = activeTasks.length + backlogTasks.length + completedTasks.length;
+      const activeTotal = totalTasks - cancelledTasks;
+      const completionRate = activeTotal > 0 ? Math.round((doneTasks / activeTotal) * 1000) / 10 : 0;
+
+      const allProjTasks = [...activeTasks, ...backlogTasks, ...completedTasks];
+      const totalPomodoroMinutes = allProjTasks.reduce(
+        (acc, t) => acc + (Number(t.time_spent_minutes) || 0),
+        0
+      );
+
+      const topics = (weekState.topics || []).filter((top) => normProj(top.project_id) === projectId);
+      const notes = (weekState.notes || []).filter((n) => normProj(n.project_id) === projectId);
+      const ideas = (allIdeas || []).filter((idea) => normProj(idea.project_id) === projectId);
+      const definitions = collectProjectDefinitions(
+        weekState.definitions || [],
+        projectObj,
+        topics,
+        allProjTasks,
+        notes,
+        ideas
+      );
+
+      return {
+        project: projectObj,
+        stats: {
+          total_tasks: totalTasks,
+          done_tasks: doneTasks,
+          pending_tasks: pendingTasks,
+          backlog_tasks: backlogTasks.length,
+          completion_rate: completionRate,
+          total_pomodoro_minutes: totalPomodoroMinutes
+        },
+        topics,
+        active_tasks: activeTasks,
+        backlog_tasks: backlogTasks,
+        completed_tasks: completedTasks,
+        notes,
+        ideas,
+        definitions
+      };
+    },
+
+    async syncProjectPage(vault, rawProjectId, context = {}) {
+      const cleanRaw = String(rawProjectId || '').trim();
+      if (!cleanRaw) {
+        const err = new Error('El ID del proyecto es obligatorio.');
+        err.status = 400;
+        throw err;
+      }
+      const projectId = normProj(cleanRaw);
+      const mdFile = getProjectPageFilename(projectId);
+
+      let existingContent = '';
+      let existingSha = null;
+      try {
+        const existingFile = await GitHubRestClient.getFile(vault, mdFile);
+        existingContent = existingFile.content || '';
+        existingSha = existingFile.sha || null;
+      } catch (err) {
+        if (err && err.status && err.status !== 404) throw err;
+      }
+
+      const detail = await this.getProjectDetail(vault, projectId, {
+        ...context,
+        skipMainRead: true
+      });
+      const renderedMd = renderProjectPageMarkdown(detail.project, detail, existingContent);
+      await GitHubRestClient.putFile(
+        vault,
+        mdFile,
+        renderedMd,
+        `chore(project): sync ${projectId} page`,
+        existingSha
+      );
+
+      return {
+        success: true,
+        project_id: projectId,
+        file: mdFile
+      };
+    },
+
+    async syncAllProjectPages(vault, weekState = null) {
+      const [projectsList, resolvedWeek, backlogItems, allIdeas] = await Promise.all([
+        this.getProjectsCatalog(vault),
+        weekState ? Promise.resolve(weekState) : (this.activeWeekCache.get(vault.id) || this.loadOrCreateWeek(vault, null, null)),
+        this.getBacklogList(vault),
+        this.getIdeasList(vault)
+      ]);
+
+      const sharedContext = {
+        projectsList,
+        weekState: resolvedWeek,
+        backlogItems,
+        allIdeas
+      };
+
+      const files = [];
+      for (const proj of projectsList) {
+        const res = await this.syncProjectPage(vault, proj.id, sharedContext);
+        files.push(res.file);
+      }
+
+      return {
+        success: true,
+        total_projects: projectsList.length,
+        files
+      };
+    },
+
     async handleApiRequest(vault, method, pathname, searchParams, bodyObj) {
       // 1. GET /api/hub
       if (method === 'GET' && pathname === '/api/hub') {
@@ -3107,68 +3644,20 @@
       }
 
       // 12. Ideas: GET/POST /api/ideas, PATCH /api/ideas/:id
-      const ideasFile = '[🧩GENERAL]🧠Ideas.md';
-      const parseIdeasMd = (mdText) => {
-        const ideas = [];
-        let curProj = 'GENERAL';
-        String(mdText || '').split(/\r?\n/).forEach((l, idx) => {
-          const s = l.trim();
-          if (s.startsWith('## ')) {
-            curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
-            return;
-          }
-          const m = l.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
-          if (m && m[3].trim()) {
-            const rawTitle = m[3].trim();
-            const isChecked = m[2].toLowerCase() === 'x';
-            let status = 'evaluating';
-            let cleanTitle = rawTitle;
-            if (isChecked) {
-              status = 'accepted';
-              cleanTitle = rawTitle.replace(/^~~(.*)~~$/, '$1').trim();
-            } else if (/^~~.+~~$/.test(rawTitle)) {
-              status = 'discarded';
-              cleanTitle = rawTitle.replace(/~~/g, '').trim();
-            }
-            ideas.push({
-              id: `IDEA-${ideas.length + 1}`,
-              lineIndex: idx,
-              indent: m[1] || '',
-              title: cleanTitle,
-              status,
-              project_id: curProj,
-              content: []
-            });
-          }
-        });
-        return ideas;
-      };
-
       if (pathname === '/api/ideas') {
         if (method === 'GET') {
-          try {
-            const f = await GitHubRestClient.getFile(vault, ideasFile);
-            const ideas = parseIdeasMd(f.content).map(({ id, title, status, project_id, content }) => ({
-              id,
-              title,
-              status,
-              project_id,
-              content
-            }));
-            return { ideas };
-          } catch (e) {
-            return { ideas: [] };
-          }
+          const ideas = await this.getIdeasList(vault);
+          return { ideas };
         }
         if (method === 'POST') {
           let currentMd = '# 🧠Ideas\n\n## 📁 GENERAL\n';
           try {
-            const f = await GitHubRestClient.getFile(vault, ideasFile);
+            const f = await GitHubRestClient.getFile(vault, IDEAS_FILE);
             currentMd = f.content;
           } catch (_) {}
           const newLine = `- [ ] ${(bodyObj.title || '').trim()}\n`;
           const updatedMd = currentMd.trimEnd() + '\n' + newLine;
-          await GitHubRestClient.putFile(vault, ideasFile, updatedMd, `feat(idea): add idea`);
+          await GitHubRestClient.putFile(vault, IDEAS_FILE, updatedMd, `feat(idea): add idea`);
           return { success: true, idea: { id: `IDEA-${Date.now()}`, title: bodyObj.title, status: 'evaluating' } };
         }
       }
@@ -3178,13 +3667,13 @@
         const ideaId = decodeURIComponent(mIdea[1]);
         let f;
         try {
-          f = await GitHubRestClient.getFile(vault, ideasFile);
+          f = await GitHubRestClient.getFile(vault, IDEAS_FILE);
         } catch (err) {
           const notFound = new Error(`Idea ${ideaId} no encontrada.`);
           notFound.status = 404;
           throw notFound;
         }
-        const parsedIdeas = parseIdeasMd(f.content);
+        const parsedIdeas = parseIdeasMarkdown(f.content);
         const target = parsedIdeas.find((it) => it.id === ideaId);
         if (!target) {
           const notFound = new Error(`Idea ${ideaId} no encontrada.`);
@@ -3222,7 +3711,7 @@
         lines[target.lineIndex] = formattedLine;
         await GitHubRestClient.putFile(
           vault,
-          ideasFile,
+          IDEAS_FILE,
           lines.join('\n'),
           `chore(idea): set ${ideaId} status=${newStatus}`
         );
@@ -3240,39 +3729,9 @@
 
       // 12.5 Backlog: GET/POST /api/backlog, POST /api/backlog/schedule
       if (pathname === '/api/backlog' || pathname === '/api/backlog/schedule') {
-        const backlogFile = '[📋PROJECTS]✅BackLog.md';
-
-        const parseBacklogMd = (mdText) => {
-          const items = [];
-          let curProj = 'GENERAL';
-          (mdText || '').split(/\r?\n/).forEach((line, idx) => {
-            const s = line.trim();
-            if (s.startsWith('## ')) {
-              curProj = s.replace(/^##\s*📁?\s*/, '').trim() || 'GENERAL';
-              return;
-            }
-            const m = s.match(/^-\s*\[\s\]\s*(.*)$/);
-            if (m && m[1].trim()) {
-              items.push({
-                id: `BL-${idx + 1}`,
-                lineIndex: idx,
-                title: m[1].trim(),
-                project_id: curProj,
-                premoji: '📋',
-                status: 'pending'
-              });
-            }
-          });
-          return items;
-        };
-
         if (pathname === '/api/backlog' && method === 'GET') {
-          try {
-            const f = await GitHubRestClient.getFile(vault, backlogFile);
-            return { backlog_tasks: parseBacklogMd(f.content) };
-          } catch (e) {
-            return { backlog_tasks: [] };
-          }
+          const backlog_tasks = await this.getBacklogList(vault);
+          return { backlog_tasks };
         }
 
         if (pathname === '/api/backlog' && method === 'POST') {
@@ -3288,7 +3747,7 @@
 
           let currentMd = '# ✅BackLog de Proyectos\n\n## 📁 GENERAL\n';
           try {
-            const f = await GitHubRestClient.getFile(vault, backlogFile);
+            const f = await GitHubRestClient.getFile(vault, BACKLOG_FILE);
             currentMd = f.content;
           } catch (_) {}
 
@@ -3311,19 +3770,19 @@
             lines.push(`## 📁 ${proj}`, newLine);
           }
 
-          await GitHubRestClient.putFile(vault, backlogFile, lines.join('\n'), `feat(backlog): add "${rawTitle}" [${proj}]`);
+          await GitHubRestClient.putFile(vault, BACKLOG_FILE, lines.join('\n'), `feat(backlog): add "${rawTitle}" [${proj}]`);
           return { success: true, task: { id: `BL-${Date.now()}`, title: rawTitle, project_id: proj, status: 'pending' } };
         }
 
         if (pathname === '/api/backlog/schedule' && method === 'POST') {
-          const f = await GitHubRestClient.getFile(vault, backlogFile);
-          const items = parseBacklogMd(f.content);
+          const f = await GitHubRestClient.getFile(vault, BACKLOG_FILE);
+          const items = parseBacklogMarkdown(f.content);
           const targetItem = items.find((it) => it.id === bodyObj.task_id);
           if (!targetItem) return { success: false, error: 'Tarea de backlog no encontrada' };
 
           const lines = f.content.split(/\r?\n/);
           lines.splice(targetItem.lineIndex, 1);
-          await GitHubRestClient.putFile(vault, backlogFile, lines.join('\n'), `chore(backlog): schedule "${targetItem.title}"`);
+          await GitHubRestClient.putFile(vault, BACKLOG_FILE, lines.join('\n'), `chore(backlog): schedule "${targetItem.title}"`);
 
           const newTask = {
             id: `T-${Date.now()}`,
@@ -3349,46 +3808,27 @@
         }
       }
 
-      // 13. Proyectos Resumen: GET /api/projects
+      // 13. Proyectos Resumen, Detalle y Sync: /api/projects*
       if (pathname === '/api/projects' && method === 'GET') {
-        const normProjStatus = (raw) => {
-          const s = String(raw || 'active').trim().toLowerCase();
-          if (s === 'resolved' || s === 'resuelto' || s === 'completed' || s === 'done') return 'resolved';
-          if (s === 'inactive' || s === 'inactivo' || s === 'paused' || s === 'archived') return 'inactive';
-          return 'active';
-        };
         const map = new Map();
-        try {
-          const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
-          let curId = null;
-          pf.content.split(/\r?\n/).forEach((l) => {
-            const idM = l.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
-            if (idM) {
-              curId = idM[1].trim();
-              if (curId === 'POR_ASIGNAR') {
-                curId = null;
-                return;
-              }
-              if (!map.has(curId)) {
-                map.set(curId, { id: curId, name: curId, status: 'active', total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
-              }
-              return;
-            }
-            const nameM = l.match(/^\s+name:\s*['"]?(.*?)['"]?\s*$/);
-            if (nameM && curId && map.has(curId)) {
-              map.get(curId).name = nameM[1].trim() || curId;
-              return;
-            }
-            const stM = l.match(/^\s+status:\s*['"]?([A-Za-z_-]+)['"]?\s*$/);
-            if (stM && curId && map.has(curId)) {
-              map.get(curId).status = normProjStatus(stM[1]);
-            }
+        const catalog = await this.getProjectsCatalog(vault);
+        for (const p of catalog) {
+          map.set(p.id, {
+            id: p.id,
+            name: p.name,
+            status: p.status,
+            total_tasks: 0,
+            done_tasks: 0,
+            pending_tasks: 0,
+            backlog_count: 0,
+            notes_count: 0,
+            progress_pct: 0
           });
-        } catch (_) {}
+        }
 
         const allTasks = [...weekState.week_tasks, ...weekState.days.flatMap((d) => d.tasks)];
         for (const t of allTasks) {
-          const pid = t.project_id || 'GENERAL';
+          const pid = normProj(t.project_id);
           if (pid === 'POR_ASIGNAR') continue;
           if (!map.has(pid)) {
             map.set(pid, { id: pid, name: pid, status: 'active', total_tasks: 0, done_tasks: 0, pending_tasks: 0, backlog_count: 0, notes_count: 0, progress_pct: 0 });
@@ -3406,39 +3846,52 @@
         return { projects, total_projects: projects.length };
       }
 
+      if (pathname === '/api/projects/sync-all' && method === 'POST') {
+        return await this.syncAllProjectPages(vault, weekState);
+      }
+
+      const mProjSync = pathname.match(/^\/api\/projects\/([^/]+)\/sync$/);
+      if (mProjSync && method === 'POST') {
+        const projectId = decodeURIComponent(mProjSync[1]);
+        return await this.syncProjectPage(vault, projectId, { weekState });
+      }
+
       const mProj = pathname.match(/^\/api\/projects\/([^/]+)$/);
-      if (mProj && method === 'PATCH') {
-        const rawId = decodeURIComponent(mProj[1]).trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
-        const rawStatus = String(bodyObj.status || 'active').trim().toLowerCase();
-        const normStatus = (rawStatus === 'resolved' || rawStatus === 'resuelto' || rawStatus === 'completed')
-          ? 'resolved'
-          : ((rawStatus === 'inactive' || rawStatus === 'inactivo' || rawStatus === 'paused' || rawStatus === 'archived') ? 'inactive' : 'active');
-        const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
-        const lines = (pf.content || '').split(/\r?\n/);
-        let inTarget = false;
-        let updatedStatus = false;
-        for (let i = 0; i < lines.length; i++) {
-          const idM = lines[i].match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
-          if (idM) {
-            if (inTarget && !updatedStatus) {
-              lines.splice(i, 0, `  status: ${normStatus}`);
+      if (mProj && decodeURIComponent(mProj[1]).trim().toLowerCase() !== 'sync-all') {
+        const rawProjParam = decodeURIComponent(mProj[1]);
+        if (method === 'GET') {
+          return await this.getProjectDetail(vault, rawProjParam, { weekState });
+        }
+        if (method === 'PATCH') {
+          const rawId = rawProjParam.trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
+          const normStatus = normalizeProjectStatus(bodyObj.status || 'active');
+          const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+          const lines = (pf.content || '').split(/\r?\n/);
+          let inTarget = false;
+          let updatedStatus = false;
+          for (let i = 0; i < lines.length; i++) {
+            const idM = lines[i].match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
+            if (idM) {
+              if (inTarget && !updatedStatus) {
+                lines.splice(i, 0, `  status: ${normStatus}`);
+                updatedStatus = true;
+                break;
+              }
+              inTarget = idM[1].trim().toUpperCase() === rawId;
+              continue;
+            }
+            if (inTarget && /^\s+status:\s*/.test(lines[i])) {
+              lines[i] = `  status: ${normStatus}`;
               updatedStatus = true;
               break;
             }
-            inTarget = idM[1].trim().toUpperCase() === rawId;
-            continue;
           }
-          if (inTarget && /^\s+status:\s*/.test(lines[i])) {
-            lines[i] = `  status: ${normStatus}`;
-            updatedStatus = true;
-            break;
+          if (inTarget && !updatedStatus) {
+            lines.push(`  status: ${normStatus}`);
           }
+          await GitHubRestClient.putFile(vault, 'data/tables/projects.yaml', lines.join('\n'), `chore(project): set ${rawId} status=${normStatus}`);
+          return { success: true, project: { id: rawId, status: normStatus } };
         }
-        if (inTarget && !updatedStatus) {
-          lines.push(`  status: ${normStatus}`);
-        }
-        await GitHubRestClient.putFile(vault, 'data/tables/projects.yaml', lines.join('\n'), `chore(project): set ${rawId} status=${normStatus}`);
-        return { success: true, project: { id: rawId, status: normStatus } };
       }
 
       if (pathname === '/api/projects' && method === 'POST') {
@@ -3752,6 +4205,8 @@
     base64ToUtf8,
     parseFeatureFlagsYaml,
     parseMenuConfigYaml,
+    getProjectPageFilename,
+    renderProjectPageMarkdown,
     DEFAULT_FEATURE_FLAGS,
     DEFAULT_WEB_TOP_MENU,
     ConfigStore: GitHubConfigStore,

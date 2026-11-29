@@ -9,6 +9,7 @@ const state = {
   activeYear: null,
   activeWeekNumber: null,
   activeDayNumber: null,
+  activeProjectPageId: null,
   hubData: null,
   captureMode: 'today_task', // 'today_task' | 'week_task' | 'note' | 'definition'
   createStatus: 'pending',   // 'pending' | 'done'
@@ -151,7 +152,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.5.0';
+const APP_PWA_VERSION = 'v2.6.0';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -550,6 +551,9 @@ function setupEventListeners() {
       state.activeYear = null;
       state.activeWeekNumber = null;
       state.activeDayNumber = null;
+      if (typeof closeProjectPage === 'function') {
+        closeProjectPage();
+      }
       await loadHub();
     });
   }
@@ -1148,6 +1152,9 @@ async function loadHub() {
     }
 
     renderHub(data);
+    if (state.activeProjectPageId && typeof openProjectPage === 'function') {
+      await openProjectPage(state.activeProjectPageId, { preserveHistory: true });
+    }
   } catch (err) {
     console.error('Error cargando Daily Hub:', err);
   }
@@ -1687,6 +1694,10 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       });
 
       card.onclick = (e) => {
+        const clickedTag = e.target.closest('.task-project-tag');
+        if (clickedTag && (clickedTag.dataset.projectId || clickedTag.textContent || '').trim().toUpperCase() !== 'POR_ASIGNAR') {
+          return;
+        }
         if (
           e.target.closest('.task-checkbox') ||
           e.target.closest('.task-desc-subtask') ||
@@ -1728,22 +1739,48 @@ function renderNotesList(notes) {
     card.setAttribute('data-id', note.id);
 
     function renderNormalView() {
-      const bulletsHtml = (note.content || [])
-        .map((b) => `<li class="note-bullet">${renderRichInlineText(b)}</li>`)
-        .join('');
+      const bullets = Array.isArray(note.content) ? note.content : [];
+      const rawTitle = (note.title || '').trim();
+      let displayTitle = rawTitle;
+      if (!displayTitle) {
+        if (bullets.length > 0) {
+          const first = String(bullets[0] || '').trim();
+          displayTitle = first.length > 80 ? `${first.slice(0, 80)}…` : (first || 'Nota');
+        } else {
+          displayTitle = 'Nota';
+        }
+      }
+      const projSpan = note.project_id
+        ? `<span class="task-project-tag">${escapeHtml(note.project_id)}</span>`
+        : '';
+      const descIndicator = bullets.length > 0
+        ? `<span class="task-has-desc-indicator" title="Ver contenido de la nota">...</span>`
+        : '';
 
       card.innerHTML = `
-        <div class="note-header" style="display:flex; align-items:center; justify-content:space-between;">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="drag-handle-item" draggable="true" title="Arrastrar para mover">⋮⋮</span>
-            <span>${escapeHtml(note.title || 'Nota')}</span>
-            ${note.project_id ? `<span class="task-project-tag">${escapeHtml(note.project_id)}</span>` : ''}
+        <div class="task-main-row note-compact-row">
+          <span class="drag-handle-item" draggable="true" title="Arrastrar para mover">⋮⋮</span>
+          <div class="task-content">
+            <span class="note-compact-title">${renderRichInlineText(displayTitle)}</span>
+            ${projSpan}
+            ${descIndicator}
           </div>
         </div>
-        ${bulletsHtml ? `<ul>${bulletsHtml}</ul>` : ''}
       `;
 
+      card.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
+        linkEl.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openExternalUrl(linkEl.href);
+        });
+      });
+
       card.onclick = (e) => {
+        const clickedTag = e.target.closest('.task-project-tag');
+        if (clickedTag && (clickedTag.dataset.projectId || clickedTag.textContent || '').trim().toUpperCase() !== 'POR_ASIGNAR') {
+          return;
+        }
         if (
           e.target.closest('.edit-form-box') ||
           e.target.closest('.drag-handle-item') ||
@@ -1937,6 +1974,10 @@ function renderTopicsList(topics) {
       `;
 
       card.onclick = (e) => {
+        const clickedTag = e.target.closest('.task-project-tag');
+        if (clickedTag && (clickedTag.dataset.projectId || clickedTag.textContent || '').trim().toUpperCase() !== 'POR_ASIGNAR') {
+          return;
+        }
         if (e.target.closest('.edit-form-box') || e.target.closest('.drag-handle-item')) return;
         renderEditView();
       };
@@ -3408,11 +3449,12 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
         return `
           <div class="modal-list-item proj-card-${st}" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div style="min-width:0;flex:1;">
+              <div class="proj-card-header-link" data-id="${escapeHtml(p.id)}" style="min-width:0;flex:1;cursor:pointer;" title="Abrir página de ${escapeHtml(p.id)}">
                 <strong>📁 ${escapeHtml(p.id)}</strong>
                 <span style="color:var(--text-muted);font-size:0.8rem;margin-left:6px;">${escapeHtml(p.name || '')}</span>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="btn-edit-cancel btn-open-project-page" data-id="${escapeHtml(p.id)}" title="Abrir página del proyecto">📂 Abrir →</button>
                 <select class="edit-select proj-status-select" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
                   <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
                   <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
@@ -3437,6 +3479,17 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
       const listEl = document.getElementById('projectsOverviewList');
       if (listEl) {
         listEl.innerHTML = projRows || '<div class="empty-state">No hay proyectos en este estado.</div>';
+        listEl.querySelectorAll('.proj-card-header-link, .btn-open-project-page').forEach((trigger) => {
+          trigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const pid = trigger.dataset.id;
+            if (!pid) return;
+            closeModal();
+            if (typeof openProjectPage === 'function') {
+              openProjectPage(pid);
+            }
+          });
+        });
         listEl.querySelectorAll('.proj-status-select').forEach((sel) => {
           sel.addEventListener('change', async () => {
             const pid = sel.dataset.id;
@@ -3496,19 +3549,48 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
         <button type="button" class="proj-filter-btn ${activeFilter === 'active' ? 'active' : ''}" data-filter="active">🟢 Activos (${counts.active})</button>
         <button type="button" class="proj-filter-btn ${activeFilter === 'inactive' ? 'active' : ''}" data-filter="inactive">⏸️ Inactivos (${counts.inactive})</button>
         <button type="button" class="proj-filter-btn ${activeFilter === 'resolved' ? 'active' : ''}" data-filter="resolved">✅ Resueltos (${counts.resolved})</button>
+        <button type="button" id="btnSyncAllProjectsMd" class="btn-edit-cancel" style="margin-left:auto;" title="Sincronizar todos los archivos .md de proyectos">🔄 Sincronizar todos los .md</button>
       </div>
       <div id="projectsOverviewList" class="modal-list"></div>
     `;
 
-    renderList(activeFilter);
+    let currentFilter = activeFilter;
+    renderList(currentFilter);
 
     el.modalBody.querySelectorAll('.proj-filter-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const f = btn.dataset.filter;
+        currentFilter = btn.dataset.filter;
         el.modalBody.querySelectorAll('.proj-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        renderList(f);
+        renderList(currentFilter);
       });
     });
+
+    const btnSyncAllProj = document.getElementById('btnSyncAllProjectsMd');
+    if (btnSyncAllProj) {
+      btnSyncAllProj.addEventListener('click', async () => {
+        btnSyncAllProj.disabled = true;
+        try {
+          const syncRes = await fetch('/api/projects/sync-all', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vault: state.currentVault })
+          });
+          const syncData = await syncRes.json().catch(() => ({}));
+          if (syncRes.ok) {
+            showToast(syncData.message || 'Proyectos sincronizados con sus .md', 'success');
+            await loadHub();
+            openProjectsOverviewModal(currentFilter);
+          } else {
+            showToast(syncData.error || 'No se pudieron sincronizar los proyectos', 'error');
+          }
+        } catch (err) {
+          console.error('Error sincronizando todos los proyectos:', err);
+          showToast('Error al sincronizar los proyectos', 'error');
+        } finally {
+          btnSyncAllProj.disabled = false;
+        }
+      });
+    }
 
     document.getElementById('btnCreateProj').addEventListener('click', async () => {
       const pid = document.getElementById('newProjId').value.trim();
