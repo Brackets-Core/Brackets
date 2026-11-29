@@ -3690,6 +3690,50 @@ body::after {
   justify-content: flex-end;
 }
 
+/* Filtro y estados de proyectos */
+.proj-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 8px;
+}
+
+.proj-filter-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.proj-filter-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.proj-filter-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.proj-status-select {
+  font-size: 0.76rem;
+  padding: 3px 6px;
+}
+
+.proj-card-inactive {
+  opacity: 0.78;
+}
+
+.proj-card-resolved {
+  opacity: 0.65;
+}
+
 /* Panel de visualización de tarea / nota (modal con fondo difuminado) */
 .detail-view-panel {
   display: flex;
