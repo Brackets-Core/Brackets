@@ -32,6 +32,16 @@ task_types:
     text_prefixes: []
     emoji_aliases: []
 
+  - key: event
+    label: Evento
+    premoji: "🎟️"
+    text_prefixes:
+      - "evento:"
+      - "event:"
+    emoji_aliases:
+      - "🎟️"
+      - "🎪"
+
 # -----------------------------------------------------------------------------
 # Ejemplos de nuevos tipos que puedes descomentar o personalizar:
 # -----------------------------------------------------------------------------

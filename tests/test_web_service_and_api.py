@@ -884,6 +884,35 @@ class TestHttpServerIntegration(unittest.TestCase):
                 self.assertTrue(json.loads(resp.read().decode("utf-8"))["success"])
             self.assertTrue(mock_startfile.called or mock_wb.called)
 
+    def test_subtasks_markdown_roundtrip(self):
+        """Verifica que las subtareas ([ ] / [x]) en task.description sobreviven al ciclo MD <-> YAML."""
+        from utils.bitacora_parser import BitacoraMarkdownParser
+        from generators.bitacora_renderer import BitacoraRenderer
+        from models.entities import Task
+
+        md_sample = (
+            "## 🏠 28\n"
+            "  - [ ] Tarea con subtareas\n"
+            "    - [ ] Paso pendiente\n"
+            "    - [x] Paso completado\n"
+            "    - Nota normal de contexto\n"
+        )
+        parsed = BitacoraMarkdownParser.parse_sections(md_sample)
+        day_tasks = parsed["days"][28]
+        self.assertEqual(len(day_tasks), 1)
+        self.assertEqual(day_tasks[0][1], "Tarea con subtareas")
+        self.assertEqual(
+            day_tasks[0][3],
+            "[ ] Paso pendiente\n[x] Paso completado\nNota normal de contexto",
+        )
+
+        rendered = BitacoraRenderer._format_task_line(
+            Task(id="TSK-SUB-1", title="Tarea con subtareas", description=day_tasks[0][3])
+        )
+        self.assertIn("    - [ ] Paso pendiente", rendered)
+        self.assertIn("    - [x] Paso completado", rendered)
+        self.assertIn("    - Nota normal de contexto", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

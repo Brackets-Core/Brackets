@@ -58,10 +58,8 @@ Las siguientes funcionalidades y mejoras visuales se implementaron y desplegaron
 
 ## 3. Ideas, mejoras pendientes y próximos pasos
 
-- **Adaptar el flujo de despliegue a la nueva estructura plana (`C:\Projects\Brackets`):**
-  - Tras la migración (`beae702`), los estáticos están en `web/static/` (antes `brackets/web/static/`). Conviene crear un script reproducible (p. ej. `scripts/deploy_gh_pages.ps1`) que automatice la copia limpia a `gh-pages` y valide que `CACHE_NAME` se ha incrementado.
-- **Validación visual en Modo Claro (`prefers-color-scheme: light`):**
-  - El estilo *crystal glass* zafiro (`v14`–`v17`) se afinó sobre el tema oscuro (`#0f1115`). Conviene revisar contraste de bordes, reflejos blancos y sombras de `.fab-main-btn`, `.day-chip.active`, `.collapsible-section` y `body::after` en modo claro.
+- **Adaptar el flujo de despliegue a la nueva estructura plana (`C:\Projects\Brackets`):** ✅ Resuelto con `scripts/deploy_gh_pages.ps1`.
+- **Validación visual en Modo Claro (`prefers-color-scheme: light`):** ✅ Resuelto en `v23` (`--glass-*` y `--text-bright` en `web/static/style.css`).
 - **Paridad restante CLI → PWA:**
   - Consolidación mensual/anual directamente desde el modo GitHub.
   - Soporte en la PWA para el módulo de Proyectos (`#[Project]`, índices, hitos y métricas de backlog — Fase 4) y futuro módulo de Aprendizaje (`[🎓LEARNING]` — Fase 5).

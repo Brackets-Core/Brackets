@@ -69,14 +69,14 @@ Cola inmediata priorizada:
 - [ ] Añadir smoke test unico para validar vault nuevo en un comando.
 - [ ] Crear `MULTIROOT_WORKFLOW.md`.
 - [x] Corregir rutas desactualizadas en README de `test-vault` (obsoleto: el repo `test-vault` ya no esta presente en el workspace actual).
-- [ ] Modularizar aun mas `main.py` por responsabilidades.
+- [x] Modularizar aun mas `main.py` por responsabilidades (extraído a `core/cli_parser.py`, `core/cli_actions.py`, `core/startup.py`, `core/vault_selection.py`, `core/workspace_context.py`).
 - [ ] Modernizar empaquetado a `pyproject.toml`.
 
 ## Configuracion por vault y bitacoras
 
 - [ ] Hacer configurable por vault el bloque de preguntas iniciales semanales (incluyendo peso/salud).
 - [ ] Hacer configurable por vault la pregunta de ubicacion (casa/oficina/remoto).
-- [ ] Hacer configurable por vault la duracion de semana (5 dias trabajo, 7 dias personal).
+- [x] Hacer configurable por vault la duracion de semana (5 dias trabajo, 7 dias personal) (`vault_type` y `days_per_week` en `config.yaml`).
 - [ ] Definir modo opcional sin dimension temporal (solo notas/proyectos, sin bitacoras semanales).
 - [x] Crear opcion de ejecucion diaria para traspaso de tareas entre dias (implementado en `DailyHubController`: dashboard diario con cambio de dia activo).
 - [x] Opcion interactiva para anadir tareas del dia en curso (implementado en `DailyHubController` acciones `[n]`, `[j]`).
@@ -154,4 +154,4 @@ Regla para marcar una tarea como resuelta:
 - Debe existir evidencia en codigo (archivo/metodo) y una verificacion ejecutable (test o comando reproducible).
 
 
-- [ ] **Pomodoro Flotante en PWA (Web Hub)**: Al trabajar en una tarea, abrir temporizador Pomodoro flotante con fondo desenfocado (`backdrop-filter: blur`) y tracking de sesión.
+- [x] **Pomodoro Flotante en PWA (Web Hub)**: Al trabajar en una tarea, abrir temporizador Pomodoro flotante con fondo desenfocado (`backdrop-filter: blur`) y tracking de sesión.

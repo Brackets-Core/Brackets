@@ -75,6 +75,51 @@ class BitacoraMarkdownParser:
         return None, clean
 
     @classmethod
+    def _consume_task_or_sub_line(
+        cls,
+        norm_line: str,
+        target_list: List[Any],
+        last_task_info: Optional[Tuple[List[Any], int, int]],
+    ) -> Optional[Tuple[List[Any], int, int]]:
+        """Procesa una línea de tarea o sub-viñeta/subtarea indentada bajo la última tarea."""
+        indent = len(norm_line) - len(norm_line.lstrip())
+        stripped = norm_line.strip()
+        if (
+            last_task_info is not None
+            and indent >= last_task_info[2] + 2
+            and indent >= 4
+            and stripped.startswith(("- ", "* "))
+        ):
+            sub_m = re.match(r'^\s*[-*]\s*(.*)$', norm_line)
+            desc_text = sub_m.group(1).strip() if sub_m else stripped
+            if desc_text:
+                t_list, t_idx, _ = last_task_info
+                t_list[t_idx][3] = f"{t_list[t_idx][3]}\n{desc_text}" if t_list[t_idx][3] else desc_text
+            return last_task_info
+
+        m = re.match(r'^(\s*)-\s*\[([ xX])\]\s*(.*)$', norm_line)
+        if m:
+            base_indent = len(m.group(1))
+            t_text = m.group(3).strip()
+            if t_text:
+                status, clean_title, task_type = cls.parse_task_status_and_title(t_text, m.group(2).lower() == 'x')
+                target_list.append([status, clean_title, task_type, None])
+                return (target_list, len(target_list) - 1, base_indent)
+            return last_task_info
+
+        if stripped.startswith("- "):
+            m_dash = re.match(r'^(\s*)-\s*(.*)$', norm_line)
+            base_indent = len(m_dash.group(1)) if m_dash else 0
+            t_text = stripped[2:].strip()
+            if t_text:
+                status, clean_title, task_type = cls.parse_task_status_and_title(t_text, False)
+                target_list.append([status, clean_title, task_type, None])
+                return (target_list, len(target_list) - 1, base_indent)
+            return last_task_info
+
+        return None
+
+    @classmethod
     def parse_sections(cls, content: str) -> Dict[str, Any]:
         """Trocea el documento Markdown en sus secciones semánticas."""
         lines = content.splitlines()
@@ -190,72 +235,12 @@ class BitacoraMarkdownParser:
                         if t_text and not t_text.startswith("---"):
                             topics_lines.append(t_text)
             elif current_section == "week_tasks":
-                m = re.match(r'^(\s*)-\s*\[([ xX])\]\s*(.*)$', norm_line)
-                if m:
-                    base_indent = len(m.group(1))
-                    t_text = m.group(3).strip()
-                    if t_text:
-                        status, clean_title, task_type = cls.parse_task_status_and_title(t_text, m.group(2).lower() == 'x')
-                        week_tasks_lines.append([status, clean_title, task_type, None])
-                        last_task_info = (week_tasks_lines, len(week_tasks_lines) - 1, base_indent)
-                elif (last_task_info is not None 
-                      and (len(norm_line) - len(norm_line.lstrip()) >= last_task_info[2] + 2)
-                      and (len(norm_line) - len(norm_line.lstrip()) >= 4)
-                      and not re.search(r'\[[ xX]?\]', norm_line)
-                      and norm_line.strip().startswith(("- ", "* "))):
-                    sub_m = re.match(r'^\s*[-*]\s*(.*)$', norm_line)
-                    desc_text = sub_m.group(1).strip() if sub_m else norm_line.strip()
-                    if desc_text:
-                        t_list, t_idx, _ = last_task_info
-                        if t_list[t_idx][3]:
-                            t_list[t_idx][3] += f"\n{desc_text}"
-                        else:
-                            t_list[t_idx][3] = desc_text
-                elif norm_line.strip().startswith("- "):
-                    m_dash = re.match(r'^(\s*)-\s*(.*)$', norm_line)
-                    base_indent = len(m_dash.group(1)) if m_dash else 0
-                    t_text = norm_line.strip()[2:].strip()
-                    if t_text:
-                        status, clean_title, task_type = cls.parse_task_status_and_title(t_text, False)
-                        week_tasks_lines.append([status, clean_title, task_type, None])
-                        last_task_info = (week_tasks_lines, len(week_tasks_lines) - 1, base_indent)
-                else:
-                    last_task_info = None
+                last_task_info = cls._consume_task_or_sub_line(norm_line, week_tasks_lines, last_task_info)
             elif current_section == "notes":
                 last_task_info = None
                 notes_raw_lines.append(line)
             elif current_section == "day" and current_day_num is not None:
-                m = re.match(r'^(\s*)-\s*\[([ xX])\]\s*(.*)$', norm_line)
-                if m:
-                    base_indent = len(m.group(1))
-                    t_text = m.group(3).strip()
-                    if t_text:
-                        status, clean_title, task_type = cls.parse_task_status_and_title(t_text, m.group(2).lower() == 'x')
-                        days[current_day_num].append([status, clean_title, task_type, None])
-                        last_task_info = (days[current_day_num], len(days[current_day_num]) - 1, base_indent)
-                elif (last_task_info is not None 
-                      and (len(norm_line) - len(norm_line.lstrip()) >= last_task_info[2] + 2)
-                      and (len(norm_line) - len(norm_line.lstrip()) >= 4)
-                      and not re.search(r'\[[ xX]?\]', norm_line)
-                      and norm_line.strip().startswith(("- ", "* "))):
-                    sub_m = re.match(r'^\s*[-*]\s*(.*)$', norm_line)
-                    desc_text = sub_m.group(1).strip() if sub_m else norm_line.strip()
-                    if desc_text:
-                        t_list, t_idx, _ = last_task_info
-                        if t_list[t_idx][3]:
-                            t_list[t_idx][3] += f"\n{desc_text}"
-                        else:
-                            t_list[t_idx][3] = desc_text
-                elif norm_line.strip().startswith("- "):
-                    m_dash = re.match(r'^(\s*)-\s*(.*)$', norm_line)
-                    base_indent = len(m_dash.group(1)) if m_dash else 0
-                    t_text = norm_line.strip()[2:].strip()
-                    if t_text:
-                        status, clean_title, task_type = cls.parse_task_status_and_title(t_text, False)
-                        days[current_day_num].append([status, clean_title, task_type, None])
-                        last_task_info = (days[current_day_num], len(days[current_day_num]) - 1, base_indent)
-                else:
-                    last_task_info = None
+                last_task_info = cls._consume_task_or_sub_line(norm_line, days[current_day_num], last_task_info)
 
         # Parsear bloques de notas a partir de notes_raw_lines
         notes_blocks = cls.parse_notes_blocks(notes_raw_lines)

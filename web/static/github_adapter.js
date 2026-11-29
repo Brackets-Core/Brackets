@@ -22,7 +22,8 @@
     { key: 'urgent', premoji: '🔥', prefixes: ['urgente:', 'urgent:'], aliases: ['🔥', '🚨'] },
     { key: 'health', premoji: '💪', prefixes: ['salud:', 'entreno:', 'gym:'], aliases: ['💪', '🏃'] },
     { key: 'errand', premoji: '🛒', prefixes: ['recado:', 'compra:', 'compras:'], aliases: ['🛒'] },
-    { key: 'finance', premoji: '💰', prefixes: ['finanzas:', 'pago:', 'gasto:'], aliases: ['💰'] }
+    { key: 'finance', premoji: '💰', prefixes: ['finanzas:', 'pago:', 'gasto:'], aliases: ['💰'] },
+    { key: 'event', premoji: '🎟️', prefixes: ['evento:', 'event:'], aliases: ['🎟️', '🎪'] }
   ];
 
   // Menú declarativo por defecto cuando se opera en modo GitHub directo
@@ -961,7 +962,7 @@
         return { project_id: projId, clean_title: clean };
       }
       const mLead = clean.match(/^\[([A-Za-z0-9_-]+)\]\s*(.*)$/);
-      if (mLead && mLead[1].length > 1 && !/[🎫🦒🤖📺📂📁🔗📊🛠️]/.test(mLead[1])) {
+      if (mLead && mLead[1].length > 1 && !/[🎫🦒🤖📺📂📁🔗📊🛠️]/u.test(mLead[1])) {
         return { project_id: mLead[1].trim(), clean_title: mLead[2].trim() };
       }
       return { project_id: null, clean_title: clean };
@@ -1114,25 +1115,27 @@
           }
         } else if (currentSection === 'week_tasks' || (currentSection === 'day' && currentDayNum !== null)) {
           const targetList = currentSection === 'week_tasks' ? weekTasks : daysMap.get(currentDayNum).tasks;
-          const mChk = line.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
-          if (mChk) {
-            const tText = mChk[3].trim();
-            if (tText) {
-              const tObj = makeTask(tText, mChk[2].toLowerCase() === 'x');
-              targetList.push(tObj);
-              lastTaskObj = { task: tObj, indent: mChk[1].length };
-            }
-          } else if (
+          const indentLen = line.search(/\S/);
+          const isSubBullet =
             lastTaskObj &&
-            line.search(/\S/) >= Math.max(4, lastTaskObj.indent + 2) &&
-            /^[-*]\s+/.test(stripped) &&
-            !/^[-*]\s*\[[ xX]\]/.test(stripped)
-          ) {
+            indentLen >= Math.max(4, lastTaskObj.indent + 2) &&
+            /^[-*]\s+/.test(stripped);
+          if (isSubBullet) {
             const subText = stripped.replace(/^[-*]\s+/, '').trim();
             if (subText) {
               lastTaskObj.task.description = lastTaskObj.task.description
                 ? `${lastTaskObj.task.description}\n${subText}`
                 : subText;
+            }
+          } else {
+            const mChk = line.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
+            if (mChk) {
+              const tText = mChk[3].trim();
+              if (tText) {
+                const tObj = makeTask(tText, mChk[2].toLowerCase() === 'x');
+                targetList.push(tObj);
+                lastTaskObj = { task: tObj, indent: mChk[1].length };
+              }
             }
           }
         } else if (currentSection === 'notes') {
@@ -2363,6 +2366,27 @@
           v.progress_pct = v.total_tasks > 0 ? Math.round((v.done_tasks / v.total_tasks) * 100) : 0;
         });
         return { projects: Array.from(map.values()) };
+      }
+
+      if (pathname === '/api/projects' && method === 'POST') {
+        const rawId = String(bodyObj.id || bodyObj.name || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+        if (!rawId) return { success: false, error: 'El ID del proyecto es obligatorio' };
+        const projName = String(bodyObj.name || rawId).trim();
+
+        let currentYaml = 'projects:\n';
+        let exists = false;
+        try {
+          const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+          currentYaml = pf.content || 'projects:\n';
+          exists = new RegExp(`^\\s*-\\s*id:\\s*['"]?${rawId}['"]?\\s*$`, 'm').test(currentYaml);
+        } catch (_) {}
+
+        if (!exists) {
+          const entry = `- id: ${rawId}\n  name: ${projName}\n  status: active\n`;
+          const updatedYaml = currentYaml.trimEnd() + '\n' + entry;
+          await GitHubRestClient.putFile(vault, 'data/tables/projects.yaml', updatedYaml, `feat(project): add ${rawId}`);
+        }
+        return { success: true, project: { id: rawId, name: projName, status: 'active' } };
       }
 
       // 14. Calendario Laboral: /api/calendar
