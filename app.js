@@ -151,7 +151,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.2.0';
+const APP_PWA_VERSION = 'v2.3.0';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -2095,6 +2095,13 @@ const LOCATION_OPTIONS = [
   { emoji: '🏖️', label: 'Libre' }
 ];
 
+function getLocationOptions() {
+  if (state.hubData && Array.isArray(state.hubData.location_options) && state.hubData.location_options.length > 0) {
+    return state.hubData.location_options;
+  }
+  return LOCATION_OPTIONS;
+}
+
 function closeLocationPopover() {
   const existing = document.getElementById('locationPopover');
   if (existing) {
@@ -2193,7 +2200,7 @@ function toggleLocationPopover(dayNumber, currentEmoji, anchorEl, currentNote = 
     }
   };
 
-  LOCATION_OPTIONS.forEach((loc) => {
+  getLocationOptions().forEach((loc) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `btn-popover-loc ${currentEmoji === loc.emoji ? 'active' : ''}`;
@@ -2423,169 +2430,6 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       openTaskEditModal(task, reorderType, dayNumber);
     }
 
-    function _unusedInlineEditPlaceholder() {
-      const fullTitle = task.project_id && !task.title.includes(task.project_id)
-        ? `${task.title} #[${task.project_id}]`
-        : task.title;
-
-      const days = (state.hubData && state.hubData.days) ? state.hubData.days : [];
-      const topics = (state.hubData && Array.isArray(state.hubData.topics)) ? state.hubData.topics : [];
-      const projects = (state.hubData && Array.isArray(state.hubData.projects)) ? state.hubData.projects : [];
-      const effectiveIsWeek = reorderType === 'week_tasks' ? true : Boolean(task.is_week_task);
-      const effectiveDayNum = effectiveIsWeek ? null : (task.day_number || dayNumber || state.activeDayNumber || null);
-
-      let targetOpts = `<option value="week" ${effectiveIsWeek ? 'selected' : ''}>⏳ Tarea Semana</option>`;
-      days.forEach((d) => {
-        const isSel = (!effectiveIsWeek && effectiveDayNum === d.day_number);
-        targetOpts += `<option value="day:${d.day_number}" ${isSel ? 'selected' : ''}>${d.location_emoji || '📅'} Día ${d.day_number}</option>`;
-      });
-
-      const assocOpts = buildAssociationOptionsHtml(topics, projects, task.topic_id || null, task.project_id || null);
-      const ttlOpts = buildTtlOptionsHtml(task.rollover_ttl_weeks);
-      const isCurrentlyDone = task.status === 'done' || task.is_done;
-      const completedDateVal = task.completed_at || getTodayIsoDate();
-
-      const parsedDetails = parseTaskDescriptionLines(task.description);
-      const plainDescValue = parsedDetails.filter((i) => !i.isSubtask).map((i) => i.text).join('\n');
-      const initialSubtasks = parsedDetails.filter((i) => i.isSubtask);
-
-      card.innerHTML = `
-        <div class="edit-form-box">
-          <input class="edit-input edit-task-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título de la tarea...">
-          <textarea class="edit-textarea edit-task-desc" rows="2" placeholder="Descripción (una o varias líneas, opcional)...">${escapeHtml(plainDescValue)}</textarea>
-          <div class="edit-subtasks-editor"></div>
-          <div class="edit-actions-row">
-            <div class="edit-actions-left">
-              <select class="edit-select edit-task-target">
-                ${targetOpts}
-              </select>
-              <select class="edit-select edit-task-assoc" title="Topic semanal o Proyecto">
-                ${assocOpts}
-              </select>
-              <select class="edit-select edit-task-ttl" title="Caducidad en arrastre semanal">
-                ${ttlOpts}
-              </select>
-              <select class="edit-select edit-task-status">
-                <option value="pending" ${task.status === 'pending' ? 'selected' : ''}>[ ] Pendiente</option>
-                <option value="done" ${task.status === 'done' ? 'selected' : ''}>[x] Hecha</option>
-                <option value="cancelled" ${task.status === 'cancelled' ? 'selected' : ''}>[~] Cancelada</option>
-              </select>
-              <label class="edit-date-wrap ${isCurrentlyDone ? '' : 'hidden'}">
-                <span class="edit-date-label">Resuelta:</span>
-                <input class="edit-input edit-date-input edit-task-completed-at" type="date" value="${escapeHtml(completedDateVal)}">
-              </label>
-            </div>
-            <div class="edit-actions-right">
-              <button class="btn-edit-save btn-save-task" type="button">Guardar ✓</button>
-              <button class="btn-edit-cancel btn-cancel-task" type="button">Cancelar ✕</button>
-              <button class="btn-edit-delete btn-delete-task" title="Eliminar tarea" type="button">🗑️</button>
-            </div>
-          </div>
-        </div>
-      `;
-
-      const inputTitle = card.querySelector('.edit-task-title');
-      const inputDesc = card.querySelector('.edit-task-desc');
-      const subtasksEditor = createSubtasksEditor(card.querySelector('.edit-subtasks-editor'), initialSubtasks);
-      const selectTarget = card.querySelector('.edit-task-target');
-      const selectAssoc = card.querySelector('.edit-task-assoc');
-      attachQuickProjectCreate(selectAssoc, 'assoc');
-      const selectTtl = card.querySelector('.edit-task-ttl');
-      const selectStatus = card.querySelector('.edit-task-status');
-      const dateWrap = card.querySelector('.edit-date-wrap');
-      const inputCompletedAt = card.querySelector('.edit-task-completed-at');
-      const btnSave = card.querySelector('.btn-save-task');
-      const btnCancel = card.querySelector('.btn-cancel-task');
-      const btnDelete = card.querySelector('.btn-delete-task');
-
-      selectStatus.addEventListener('change', () => {
-        const showDate = selectStatus.value === 'done';
-        dateWrap.classList.toggle('hidden', !showDate);
-        if (showDate && !inputCompletedAt.value) {
-          inputCompletedAt.value = getTodayIsoDate();
-        }
-      });
-
-      attachDefinitionAutocomplete(inputTitle);
-      attachDefinitionAutocomplete(inputDesc);
-
-      inputTitle.focus();
-
-      async function saveTask() {
-        const newTitle = inputTitle.value.trim();
-        if (!newTitle) return;
-        const wasDone = task.is_done || task.status === 'done';
-        const nowDone = selectStatus.value === 'done';
-        if (!wasDone && nowDone) {
-          checkAndPlayTaskCompletion(task.id, selectTarget.value === 'week' ? 'week_tasks' : 'today_tasks');
-        }
-        const assoc = parseAssociationValue(selectAssoc.value);
-        btnSave.disabled = true;
-        try {
-          const res = await fetch(`/api/tasks/${task.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              title: newTitle,
-              description: combineDescriptionAndSubtasks(inputDesc.value, subtasksEditor.getLines()),
-              target: selectTarget.value,
-              status: selectStatus.value,
-              topic_id: assoc.topic_id,
-              project_id: assoc.project_id === null ? '' : assoc.project_id,
-              completed_at: nowDone ? (inputCompletedAt.value || getTodayIsoDate()) : null,
-              rollover_ttl_weeks: parseTtlValue(selectTtl.value),
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error guardando tarea:', err);
-        } finally {
-          btnSave.disabled = false;
-        }
-      }
-
-      const editBox = card.querySelector('.edit-form-box');
-      if (editBox) editBox.onclick = (e) => e.stopPropagation();
-
-      btnSave.addEventListener('click', (e) => { e.stopPropagation(); saveTask(); });
-      btnCancel.addEventListener('click', (e) => { e.stopPropagation(); renderNormalView(); });
-
-      btnDelete.addEventListener('click', async () => {
-        if (!confirm(`¿Eliminar la tarea "${task.title}"?`)) return;
-        btnDelete.disabled = true;
-        try {
-          const res = await fetch(`/api/tasks/${task.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error eliminando tarea:', err);
-        }
-      });
-
-      inputTitle.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); saveTask(); }
-        if (e.key === 'Escape') { renderNormalView(); }
-      });
-      inputDesc.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveTask(); }
-        if (e.key === 'Escape') { renderNormalView(); }
-      });
-    }
-
     renderNormalView();
     container.appendChild(card);
   });
@@ -2635,100 +2479,6 @@ function renderNotesList(notes) {
 
     function renderEditView() {
       openNoteEditModal(note);
-    }
-
-    function _unusedNoteEditPlaceholder() {
-      const fullTitle = note.project_id && note.title && !note.title.includes(note.project_id)
-        ? `${note.title} #[${note.project_id}]`
-        : (note.title || '');
-
-      card.innerHTML = `
-        <div class="edit-form-box">
-          <input class="edit-input edit-note-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título de la nota (ej: Decisiones #[Proyecto])">
-          <textarea class="edit-textarea edit-note-content" rows="4" placeholder="Viñetas (una por línea)...">${escapeHtml((note.content || []).join('\n'))}</textarea>
-          <div class="edit-actions-row">
-            <div class="edit-actions-left"></div>
-            <div class="edit-actions-right">
-              <button class="btn-edit-save btn-save-note" type="button">Guardar ✓</button>
-              <button class="btn-edit-cancel btn-cancel-note" type="button">Cancelar ✕</button>
-              <button class="btn-edit-delete btn-delete-note" title="Eliminar nota" type="button">🗑️</button>
-            </div>
-          </div>
-        </div>
-      `;
-
-      const inputTitle = card.querySelector('.edit-note-title');
-      const inputContent = card.querySelector('.edit-note-content');
-      const btnSave = card.querySelector('.btn-save-note');
-      const btnCancel = card.querySelector('.btn-cancel-note');
-      const btnDelete = card.querySelector('.btn-delete-note');
-
-      attachDefinitionAutocomplete(inputTitle);
-      attachDefinitionAutocomplete(inputContent);
-
-      inputTitle.focus();
-
-      async function saveNote() {
-        const rawContent = inputContent.value.trim();
-        const bullets = rawContent ? rawContent.split('\n').map((l) => l.trim()).filter((l) => l.length > 0) : [];
-        btnSave.disabled = true;
-        try {
-          const res = await fetch(`/api/notes/${note.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              title: inputTitle.value.trim(),
-              content: bullets,
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error guardando nota:', err);
-        } finally {
-          btnSave.disabled = false;
-        }
-      }
-
-      const editBox = card.querySelector('.edit-form-box');
-      if (editBox) editBox.onclick = (e) => e.stopPropagation();
-
-      btnSave.addEventListener('click', (e) => { e.stopPropagation(); saveNote(); });
-      btnCancel.addEventListener('click', (e) => { e.stopPropagation(); renderNormalView(); });
-
-      btnDelete.addEventListener('click', async () => {
-        if (!confirm(`¿Eliminar la nota "${note.title || note.id}"?`)) return;
-        btnDelete.disabled = true;
-        try {
-          const res = await fetch(`/api/notes/${note.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error eliminando nota:', err);
-        }
-      });
-
-      inputTitle.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); saveNote(); }
-        if (e.key === 'Escape') { renderNormalView(); }
-      });
-      inputContent.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveNote(); }
-        if (e.key === 'Escape') { renderNormalView(); }
-      });
     }
 
     renderNormalView();
