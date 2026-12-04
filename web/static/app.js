@@ -2977,8 +2977,8 @@ function renderHamburgerMenu(groups) {
           <span>Colores</span>
         </button>
         <button type="button" class="vs-nav-item" data-menu-tab="vs-general" role="tab" aria-selected="false">
-          <span class="vs-nav-icon">🔊</span>
-          <span>Sonido</span>
+          <span class="vs-nav-icon">⚙️</span>
+          <span>General</span>
         </button>
       </aside>
 
@@ -3103,6 +3103,16 @@ function renderHamburgerMenu(groups) {
               ${soundOn ? '🔊 Activado' : '🔇 Silenciado'}
             </button>
           </div>
+
+          <div class="vs-setting-row">
+            <div class="vs-setting-info">
+              <div class="vs-setting-name">❄️ Modo Navidad</div>
+              <div class="vs-setting-desc">Nieve suave, ventana escarchada y gorro de Santa</div>
+            </div>
+            <button id="drawerFestiveToggleBtn" type="button" class="vs-toggle-btn ${current.festiveMode !== false ? 'active' : ''}">
+              ${current.festiveMode !== false ? '❄️ Activado' : 'Desactivado'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -3218,6 +3228,18 @@ function renderHamburgerMenu(groups) {
       drawerSoundBtn.classList.toggle('active', nextState);
       drawerSoundBtn.textContent = nextState ? '🔊 Activado' : '🔇 Silenciado';
       if (nextState) playTaskDoneSound();
+    });
+  }
+
+  const drawerFestiveBtn = document.getElementById('drawerFestiveToggleBtn');
+  if (drawerFestiveBtn) {
+    drawerFestiveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      current.festiveMode = current.festiveMode === false;
+      drawerFestiveBtn.classList.toggle('active', current.festiveMode);
+      drawerFestiveBtn.textContent = current.festiveMode ? '❄️ Activado' : 'Desactivado';
+      applyVisualSettings(current);
+      saveVisualSettings(current);
     });
   }
 }

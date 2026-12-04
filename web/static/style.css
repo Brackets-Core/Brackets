@@ -176,7 +176,7 @@ body.festive-mode .brand-santa-hat {
   z-index: 1;
 }
 
-/* Efecto navideño de escarcha en los bordes de toda la app y ligera acumulación de nieve abajo */
+/* Efecto navideño sutil de ventana en invierno: escarcha delicada en bordes/esquinas y nieve ligera abajo */
 body.festive-mode::before {
   content: '';
   position: fixed;
@@ -184,46 +184,104 @@ body.festive-mode::before {
   pointer-events: none;
   z-index: 900;
   background-image:
-    radial-gradient(ellipse 220px 110px at 100% 0%, rgba(224, 242, 254, 0.16) 0%, transparent 72%),
-    radial-gradient(ellipse 200px 100px at 0% 100%, rgba(224, 242, 254, 0.14) 0%, transparent 72%),
-    radial-gradient(ellipse 160px 80px at 0% 0%, rgba(224, 242, 254, 0.09) 0%, transparent 70%),
-    radial-gradient(ellipse 180px 90px at 100% 100%, rgba(224, 242, 254, 0.13) 0%, transparent 70%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cg stroke='rgba(255,255,255,0.22)' stroke-width='0.95' fill='none' stroke-linecap='round'%3E%3Cpath d='M220 0 L182 38 M202 0 L188 24 M220 18 L194 32 M172 10 L196 16 M204 48 L210 24'/%3E%3Cpath d='M0 220 L34 186 M16 220 L28 196 M0 202 L26 188 M42 210 L20 202'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.34)'%3E%3Ccircle cx='198' cy='14' r='1.1'/%3E%3Ccircle cx='186' cy='28' r='0.9'/%3E%3Ccircle cx='210' cy='32' r='1.2'/%3E%3Ccircle cx='176' cy='16' r='0.8'/%3E%3Ccircle cx='18' cy='204' r='1.1'/%3E%3Ccircle cx='32' cy='192' r='0.9'/%3E%3Ccircle cx='10' cy='190' r='0.8'/%3E%3C/g%3E%3C/svg%3E");
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  background-position: top right, bottom left, top left, bottom right, center;
-  background-size: 240px 130px, 220px 120px, 180px 95px, 210px 110px, 100% 100%;
-  box-shadow: inset 0 0 22px rgba(224, 242, 254, 0.08);
+    /* 1. Acumulación ligera de nieve en el borde inferior (anclada abajo) */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 800 34'%3E%3Cpath d='M0 34 L0 12 Q48 6 108 18 T238 23 T388 20 T548 24 T692 17 Q748 8 800 13 L800 34 Z' fill='rgba(186,230,253,0.08)'/%3E%3Cpath d='M0 34 L0 18 Q62 13 136 23 T290 26 T460 22 T635 25 Q725 16 800 19 L800 34 Z' fill='rgba(226,232,240,0.13)'/%3E%3Cpath d='M0 34 L0 23 Q85 18 175 27 T360 28 T565 25 T720 23 Q768 20 800 24 L800 34 Z' fill='rgba(255,255,255,0.18)'/%3E%3Cpath d='M0 34 L0 28 Q110 25 220 30 T450 29 T670 30 Q745 26 800 28 L800 34 Z' fill='rgba(255,255,255,0.24)'/%3E%3C/svg%3E"),
+    /* 2. Cristales de escarcha en esquina superior derecha */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='190' viewBox='0 0 240 190'%3E%3Cg stroke='rgba(224,242,254,0.13)' stroke-width='0.75' fill='none' stroke-linecap='round'%3E%3Cpath d='M240 0 L176 58 M240 14 L196 42 M224 0 L198 34 M206 0 L186 20 M240 34 L208 54 M240 56 L216 74 M240 82 L224 94'/%3E%3Cpath d='M212 24 L202 12 M200 36 L184 32 M218 46 L206 58 M190 46 L176 44 M228 66 L218 82 M176 58 L164 62 M186 20 L168 14'/%3E%3C/g%3E%3Cg stroke='rgba(255,255,255,0.08)' stroke-width='0.5' fill='none'%3E%3Cpath d='M240 4 L154 22 M234 0 L214 68 M240 24 L170 86 M192 0 L144 34'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.20)'%3E%3Ccircle cx='226' cy='10' r='1.0'/%3E%3Ccircle cx='212' cy='18' r='0.8'/%3E%3Ccircle cx='196' cy='12' r='0.85'/%3E%3Ccircle cx='230' cy='28' r='0.95'/%3E%3Ccircle cx='204' cy='32' r='0.7'/%3E%3Ccircle cx='184' cy='26' r='0.6'/%3E%3Ccircle cx='222' cy='44' r='0.85'/%3E%3Ccircle cx='192' cy='48' r='0.7'/%3E%3Ccircle cx='232' cy='62' r='0.8'/%3E%3Ccircle cx='214' cy='70' r='0.6'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 3. Cristales de escarcha en esquina inferior izquierda */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='190' viewBox='0 0 240 190'%3E%3Cg stroke='rgba(224,242,254,0.12)' stroke-width='0.75' fill='none' stroke-linecap='round'%3E%3Cpath d='M0 190 L64 132 M0 176 L44 148 M16 190 L42 156 M34 190 L54 170 M0 156 L32 136 M0 134 L24 116 M0 108 L16 96'/%3E%3Cpath d='M28 166 L38 178 M40 154 L56 158 M22 144 L34 132 M50 144 L64 146 M12 124 L22 108 M64 132 L76 128 M54 170 L72 176'/%3E%3C/g%3E%3Cg stroke='rgba(255,255,255,0.08)' stroke-width='0.5' fill='none'%3E%3Cpath d='M0 186 L86 168 M6 190 L26 122 M0 166 L70 104 M48 190 L96 156'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.19)'%3E%3Ccircle cx='14' cy='180' r='1.0'/%3E%3Ccircle cx='28' cy='172' r='0.8'/%3E%3Ccircle cx='44' cy='178' r='0.85'/%3E%3Ccircle cx='10' cy='162' r='0.95'/%3E%3Ccircle cx='36' cy='158' r='0.7'/%3E%3Ccircle cx='56' cy='164' r='0.6'/%3E%3Ccircle cx='18' cy='146' r='0.85'/%3E%3Ccircle cx='48' cy='142' r='0.7'/%3E%3Ccircle cx='8' cy='128' r='0.8'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 4. Cristales de escarcha en esquina superior izquierda */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='150' viewBox='0 0 190 150'%3E%3Cg stroke='rgba(224,242,254,0.10)' stroke-width='0.7' fill='none' stroke-linecap='round'%3E%3Cpath d='M0 0 L48 44 M0 14 L34 34 M16 0 L34 26 M0 34 L22 48 M34 0 L52 16'/%3E%3Cpath d='M22 20 L34 14 M18 32 L10 44 M34 26 L48 28'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.16)'%3E%3Ccircle cx='12' cy='10' r='0.85'/%3E%3Ccircle cx='26' cy='16' r='0.7'/%3E%3Ccircle cx='10' cy='26' r='0.75'/%3E%3Ccircle cx='38' cy='10' r='0.6'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 5. Cristales de escarcha en esquina inferior derecha */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='170' viewBox='0 0 220 170'%3E%3Cg stroke='rgba(224,242,254,0.12)' stroke-width='0.75' fill='none' stroke-linecap='round'%3E%3Cpath d='M220 170 L164 120 M220 156 L180 132 M204 170 L182 140 M186 170 L168 152 M220 136 L192 118 M220 114 L202 100'/%3E%3Cpath d='M194 146 L182 158 M182 136 L168 140 M202 126 L192 112 M164 120 L152 118'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.18)'%3E%3Ccircle cx='208' cy='160' r='0.95'/%3E%3Ccircle cx='194' cy='152' r='0.8'/%3E%3Ccircle cx='178' cy='160' r='0.8'/%3E%3Ccircle cx='210' cy='142' r='0.85'/%3E%3Ccircle cx='188' cy='138' r='0.7'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 6. Halo suave de vaho helado en esquinas y contorno */
+    radial-gradient(ellipse 210px 120px at 100% 0%, rgba(224, 242, 254, 0.10) 0%, rgba(186, 230, 253, 0.03) 48%, transparent 76%),
+    radial-gradient(ellipse 200px 120px at 0% 100%, rgba(224, 242, 254, 0.09) 0%, rgba(186, 230, 253, 0.03) 48%, transparent 76%),
+    radial-gradient(ellipse 165px 95px at 0% 0%, rgba(224, 242, 254, 0.06) 0%, transparent 72%),
+    radial-gradient(ellipse 190px 110px at 100% 100%, rgba(224, 242, 254, 0.09) 0%, rgba(186, 230, 253, 0.025) 48%, transparent 75%),
+    linear-gradient(to top, rgba(224, 242, 254, 0.08) 0%, rgba(186, 230, 253, 0.02) 18px, transparent 40px),
+    linear-gradient(to bottom, rgba(224, 242, 254, 0.05) 0%, transparent 24px),
+    linear-gradient(to right, rgba(224, 242, 254, 0.045) 0%, transparent 22px),
+    linear-gradient(to left, rgba(224, 242, 254, 0.045) 0%, transparent 22px);
+  background-repeat: no-repeat;
+  background-position:
+    0 100%,
+    100% 0,
+    0 100%,
+    0 0,
+    100% 100%,
+    100% 0,
+    0 100%,
+    0 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    0 0,
+    100% 0;
+  background-size:
+    100% 16px,
+    190px 150px,
+    190px 150px,
+    145px 115px,
+    170px 135px,
+    220px 128px,
+    210px 128px,
+    175px 102px,
+    195px 116px,
+    100% 42px,
+    100% 24px,
+    24px 100%,
+    24px 100%;
+  box-shadow:
+    inset 0 0 26px rgba(186, 230, 253, 0.065),
+    inset 0 0 8px rgba(255, 255, 255, 0.05),
+    inset 0 -10px 18px -8px rgba(224, 242, 254, 0.11);
 }
 
+/* Mantiene intacto el marco de body::after (inset: 2px), dándole solo un brillo helado muy sutil */
 body.festive-mode::after {
-  content: '';
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 14px;
-  pointer-events: none;
-  z-index: 900;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 600 18'%3E%3Cpath d='M0 18 L0 11 Q42 4 86 10 T178 8 T276 11 T382 7 T492 11 T600 8 L600 18 Z' fill='rgba(241,245,249,0.16)'/%3E%3Cpath d='M0 18 L0 13 Q65 9 130 12 T260 12 T400 10 T520 13 T600 11 L600 18 Z' fill='rgba(255,255,255,0.24)'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
+  border-color: rgba(224, 242, 254, 0.28);
+  box-shadow:
+    0 0 0 4px var(--bg-app),
+    inset 0 0 14px rgba(186, 230, 253, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 :root[data-theme="light"] body.festive-mode::before,
 body.light-mode.festive-mode::before {
   background-image:
-    radial-gradient(ellipse 220px 110px at 100% 0%, rgba(186, 230, 253, 0.36) 0%, transparent 72%),
-    radial-gradient(ellipse 200px 100px at 0% 100%, rgba(186, 230, 253, 0.30) 0%, transparent 72%),
-    radial-gradient(ellipse 160px 80px at 0% 0%, rgba(186, 230, 253, 0.18) 0%, transparent 70%),
-    radial-gradient(ellipse 180px 90px at 100% 100%, rgba(186, 230, 253, 0.26) 0%, transparent 70%);
-  box-shadow: inset 0 0 20px rgba(125, 211, 252, 0.18);
+    /* 1. Acumulación ligera de nieve en el borde inferior (modo claro) */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 800 34'%3E%3Cpath d='M0 34 L0 12 Q48 6 108 18 T238 23 T388 20 T548 24 T692 17 Q748 8 800 13 L800 34 Z' fill='rgba(125,211,252,0.18)'/%3E%3Cpath d='M0 34 L0 18 Q62 13 136 23 T290 26 T460 22 T635 25 Q725 16 800 19 L800 34 Z' fill='rgba(186,230,253,0.28)'/%3E%3Cpath d='M0 34 L0 23 Q85 18 175 27 T360 28 T565 25 T720 23 Q768 20 800 24 L800 34 Z' fill='rgba(255,255,255,0.45)'/%3E%3Cpath d='M0 34 L0 28 Q110 25 220 30 T450 29 T670 30 Q745 26 800 28 L800 34 Z' fill='rgba(255,255,255,0.60)'/%3E%3C/svg%3E"),
+    /* 2. Cristales de escarcha en esquina superior derecha */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='190' viewBox='0 0 240 190'%3E%3Cg stroke='rgba(56,189,248,0.15)' stroke-width='0.8' fill='none' stroke-linecap='round'%3E%3Cpath d='M240 0 L176 58 M240 14 L196 42 M224 0 L198 34 M206 0 L186 20 M240 34 L208 54 M240 56 L216 74 M240 82 L224 94'/%3E%3Cpath d='M212 24 L202 12 M200 36 L184 32 M218 46 L206 58 M190 46 L176 44 M228 66 L218 82'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.45)'%3E%3Ccircle cx='226' cy='10' r='1.1'/%3E%3Ccircle cx='212' cy='18' r='0.9'/%3E%3Ccircle cx='196' cy='12' r='0.9'/%3E%3Ccircle cx='230' cy='28' r='0.95'/%3E%3Ccircle cx='204' cy='32' r='0.8'/%3E%3Ccircle cx='222' cy='44' r='0.9'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 3. Cristales de escarcha en esquina inferior izquierda */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='190' viewBox='0 0 240 190'%3E%3Cg stroke='rgba(56,189,248,0.15)' stroke-width='0.8' fill='none' stroke-linecap='round'%3E%3Cpath d='M0 190 L64 132 M0 176 L44 148 M16 190 L42 156 M34 190 L54 170 M0 156 L32 136 M0 134 L24 116'/%3E%3Cpath d='M28 166 L38 178 M40 154 L56 158 M22 144 L34 132 M50 144 L64 146'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.45)'%3E%3Ccircle cx='14' cy='180' r='1.1'/%3E%3Ccircle cx='28' cy='172' r='0.9'/%3E%3Ccircle cx='44' cy='178' r='0.9'/%3E%3Ccircle cx='10' cy='162' r='0.95'/%3E%3Ccircle cx='36' cy='158' r='0.8'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 4. Cristales de escarcha en esquina superior izquierda */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='150' viewBox='0 0 190 150'%3E%3Cg stroke='rgba(56,189,248,0.12)' stroke-width='0.75' fill='none' stroke-linecap='round'%3E%3Cpath d='M0 0 L48 44 M0 14 L34 34 M16 0 L34 26 M0 34 L22 48'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.42)'%3E%3Ccircle cx='12' cy='10' r='0.95'/%3E%3Ccircle cx='26' cy='16' r='0.8'/%3E%3Ccircle cx='10' cy='26' r='0.85'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 5. Cristales de escarcha en esquina inferior derecha */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='170' viewBox='0 0 220 170'%3E%3Cg stroke='rgba(56,189,248,0.14)' stroke-width='0.75' fill='none' stroke-linecap='round'%3E%3Cpath d='M220 170 L164 120 M220 156 L180 132 M204 170 L182 140 M186 170 L168 152 M220 136 L192 118'/%3E%3C/g%3E%3Cg fill='rgba(255,255,255,0.44)'%3E%3Ccircle cx='208' cy='160' r='1.0'/%3E%3Ccircle cx='194' cy='152' r='0.85'/%3E%3Ccircle cx='210' cy='142' r='0.85'/%3E%3C/g%3E%3C/svg%3E"),
+    /* 6. Halo helado sutil en modo claro */
+    radial-gradient(ellipse 210px 120px at 100% 0%, rgba(186, 230, 253, 0.22) 0%, rgba(186, 230, 253, 0.07) 48%, transparent 76%),
+    radial-gradient(ellipse 200px 120px at 0% 100%, rgba(186, 230, 253, 0.20) 0%, rgba(186, 230, 253, 0.06) 48%, transparent 76%),
+    radial-gradient(ellipse 165px 95px at 0% 0%, rgba(186, 230, 253, 0.14) 0%, transparent 72%),
+    radial-gradient(ellipse 190px 110px at 100% 100%, rgba(186, 230, 253, 0.19) 0%, rgba(186, 230, 253, 0.05) 48%, transparent 75%),
+    linear-gradient(to top, rgba(186, 230, 253, 0.20) 0%, rgba(186, 230, 253, 0.05) 18px, transparent 40px),
+    linear-gradient(to bottom, rgba(186, 230, 253, 0.12) 0%, transparent 24px),
+    linear-gradient(to right, rgba(186, 230, 253, 0.10) 0%, transparent 22px),
+    linear-gradient(to left, rgba(186, 230, 253, 0.10) 0%, transparent 22px);
+  box-shadow:
+    inset 0 0 24px rgba(125, 211, 252, 0.13),
+    inset 0 0 8px rgba(255, 255, 255, 0.32),
+    inset 0 -10px 18px -8px rgba(125, 211, 252, 0.16);
 }
 
 :root[data-theme="light"] body.festive-mode::after,
 body.light-mode.festive-mode::after {
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 600 18'%3E%3Cpath d='M0 18 L0 11 Q42 4 86 10 T178 8 T276 11 T382 7 T492 11 T600 8 L600 18 Z' fill='rgba(186,230,253,0.34)'/%3E%3Cpath d='M0 18 L0 13 Q65 9 130 12 T260 12 T400 10 T520 13 T600 11 L600 18 Z' fill='rgba(255,255,255,0.68)'/%3E%3C/svg%3E");
+  border-color: rgba(125, 211, 252, 0.36);
+  box-shadow:
+    0 0 0 4px var(--bg-app),
+    inset 0 0 14px rgba(125, 211, 252, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
 .brand-logo {
