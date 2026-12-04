@@ -94,6 +94,7 @@ const el = {
   pomoTaskSelect: document.getElementById('pomoTaskSelect'),
   btnPomoStartPause: document.getElementById('btnPomoStartPause'),
   btnPomoReset: document.getElementById('btnPomoReset'),
+  btnPomoCompleteTask: document.getElementById('btnPomoCompleteTask'),
 
   fabContainer: document.getElementById('fabContainer'),
   fabMenu: document.getElementById('fabMenu'),
@@ -152,7 +153,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.6.0';
+const APP_PWA_VERSION = 'v2.6.1';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -1607,6 +1608,9 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
       const projSpan = task.project_id ? `<span class="task-project-tag">${escapeHtml(task.project_id)}</span>` : '';
 
       const hasDetails = Boolean(task.description && task.description.trim());
+      const subtaskBadgeHtml = typeof buildSubtaskCountBadgeHtml === 'function'
+        ? buildSubtaskCountBadgeHtml(task.description)
+        : '';
       const descIndicator = hasDetails
         ? `<span class="task-has-desc-indicator" title="Tiene descripción o subtareas">...</span>`
         : '';
@@ -1622,6 +1626,7 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
           <div class="task-content">
             ${premojiSpan}
             <span class="task-title">${renderRichInlineText(task.title)}</span>
+            ${subtaskBadgeHtml}
             ${projSpan}
             ${descIndicator}
           </div>
@@ -1686,6 +1691,9 @@ function renderTaskList(container, tasks, emptyMsg, reorderType = null, dayNumbe
           });
           if (reorderType === 'week_tasks' && willBeDone) {
             showToast('Tarea completada y trasladada a hoy', 'success');
+          }
+          if (willBeDone) {
+            await finishPomodoroIfTaskCompleted(task.id);
           }
           await loadHub();
         } catch (err) {
@@ -1967,113 +1975,45 @@ function renderTopicsList(topics) {
       card.innerHTML = `
         <div class="topic-main-info" style="display:flex; align-items:center; gap:8px; width:100%;">
           <span class="drag-handle-item" draggable="true" title="Arrastrar para mover">⋮⋮</span>
-          <span class="topic-title">${escapeHtml(topic.title)}</span>
+          <span class="topic-title">${renderRichInlineText(topic.title)}</span>
           ${projTag}
-
         </div>
       `;
+
+      card.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
+        linkEl.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openExternalUrl(linkEl.href);
+        });
+      });
 
       card.onclick = (e) => {
         const clickedTag = e.target.closest('.task-project-tag');
         if (clickedTag && (clickedTag.dataset.projectId || clickedTag.textContent || '').trim().toUpperCase() !== 'POR_ASIGNAR') {
           return;
         }
-        if (e.target.closest('.edit-form-box') || e.target.closest('.drag-handle-item')) return;
-        renderEditView();
+        if (
+          e.target.closest('.edit-form-box') ||
+          e.target.closest('.drag-handle-item') ||
+          e.target.closest('a.inline-def-link')
+        ) return;
+        openTopicViewModal(topic);
+      };
+
+      card.ondblclick = (e) => {
+        if (
+          e.target.closest('.drag-handle-item') ||
+          e.target.closest('.task-project-tag') ||
+          e.target.closest('a.inline-def-link')
+        ) return;
+        e.stopPropagation();
+        openTopicEditModal(topic);
       };
     }
 
     function renderEditView() {
-      const fullTitle = topic.project_id && topic.project_id !== 'GENERAL' && !topic.title.includes(topic.project_id)
-        ? `${topic.title} #[${topic.project_id}]`
-        : topic.title;
-      const projects = (state.hubData && Array.isArray(state.hubData.projects)) ? state.hubData.projects : [];
-      const projOpts = buildProjectOnlyOptionsHtml(projects, topic.project_id || null);
-
-      card.innerHTML = `
-        <div class="edit-form-box">
-          <input class="edit-input edit-topic-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título del topic (ej: Core Engine #[Core])">
-          <div class="edit-actions-row">
-            <div class="edit-actions-left">
-              <select class="edit-select edit-topic-project" title="Proyecto del topic">${projOpts}</select>
-            </div>
-            <div class="edit-actions-right">
-              <button class="btn-edit-save btn-save-topic" type="button">Guardar ✓</button>
-              <button class="btn-edit-cancel btn-cancel-topic" type="button">Cancelar ✕</button>
-              <button class="btn-edit-delete btn-delete-topic" title="Eliminar topic" type="button">🗑️</button>
-            </div>
-          </div>
-        </div>
-      `;
-
-      const inputTitle = card.querySelector('.edit-topic-title');
-      const selectProject = card.querySelector('.edit-topic-project');
-      attachQuickProjectCreate(selectProject, 'project');
-      const btnSave = card.querySelector('.btn-save-topic');
-      const btnCancel = card.querySelector('.btn-cancel-topic');
-      const btnDelete = card.querySelector('.btn-delete-topic');
-
-      attachDefinitionAutocomplete(inputTitle);
-
-      inputTitle.focus();
-
-      async function saveTopic() {
-        const newTitle = inputTitle.value.trim();
-        if (!newTitle) return;
-        btnSave.disabled = true;
-        try {
-          const res = await fetch(`/api/topics/${topic.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              title: newTitle,
-              project_id: selectProject.value || null,
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error guardando topic:', err);
-        } finally {
-          btnSave.disabled = false;
-        }
-      }
-
-      const editBox = card.querySelector('.edit-form-box');
-      if (editBox) editBox.onclick = (e) => e.stopPropagation();
-
-      btnSave.addEventListener('click', (e) => { e.stopPropagation(); saveTopic(); });
-      btnCancel.addEventListener('click', (e) => { e.stopPropagation(); renderNormalView(); });
-
-      btnDelete.addEventListener('click', async () => {
-        if (!confirm(`¿Eliminar el topic "${topic.title}"?`)) return;
-        btnDelete.disabled = true;
-        try {
-          const res = await fetch(`/api/topics/${topic.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              vault: state.currentVault,
-              year: state.activeYear,
-              week: state.activeWeekNumber
-            })
-          });
-          if (res.ok) {
-            await loadHub();
-          }
-        } catch (err) {
-          console.error('Error eliminando topic:', err);
-        }
-      });
-
-      inputTitle.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); saveTopic(); }
-        if (e.key === 'Escape') { renderNormalView(); }
-      });
+      openTopicEditModal(topic);
     }
 
     renderNormalView();
@@ -2101,6 +2041,7 @@ function showToast(message, type = 'info') {
 function openModal(title, htmlContent, options = {}) {
   if (!el.appModalOverlay || !el.modalTitle || !el.modalBody) return;
   el.appModalOverlay.classList.toggle('vs-settings-overlay', options.variant === 'floating-settings');
+  el.appModalOverlay.classList.toggle('modal-fullscreen', options.variant === 'fullscreen');
   el.modalTitle.textContent = title;
   el.modalBody.innerHTML = htmlContent;
   el.appModalOverlay.style.display = 'flex';
@@ -2109,6 +2050,7 @@ function openModal(title, htmlContent, options = {}) {
 function closeModal() {
   if (el.appModalOverlay) {
     el.appModalOverlay.classList.remove('vs-settings-overlay');
+    el.appModalOverlay.classList.remove('modal-fullscreen');
     el.appModalOverlay.style.display = 'none';
   }
 }
@@ -2186,13 +2128,18 @@ function openTaskViewModal(task, reorderType = null, dayNumber = null) {
       `
       : (subtasks.length === 0 ? `<div class="detail-empty">Esta tarea no tiene descripción ni subtareas todavía.</div>` : '');
 
+    const pomodoroEnabled = state.hubData?.feature_flags?.pomodoro !== false;
+
     const html = `
       <div class="detail-view-panel">
         <div class="detail-meta-row">
           <span class="detail-status-pill ${st.cls}">${st.label}</span>
           ${task.time_spent_minutes > 0 ? `<span class="detail-status-pill">🍅 ${task.time_spent_minutes} min</span>` : ''}
           ${task.project_id ? `<span class="task-project-tag">${escapeHtml(task.project_id)}</span>` : ''}
-          <button type="button" id="btnDetailEditTask" class="btn-detail-edit-subtle" title="Editar tarea">${EDIT_ICON_SVG}</button>
+          <div class="detail-meta-actions">
+            ${pomodoroEnabled ? `<button type="button" id="btnDetailStartPomodoro" class="btn-detail-edit-subtle btn-detail-pomodoro" title="Lanzar Pomodoro para esta tarea">🍅 Pomodoro</button>` : ''}
+            <button type="button" id="btnDetailEditTask" class="btn-detail-edit-subtle" title="Editar tarea">${EDIT_ICON_SVG}</button>
+          </div>
         </div>
         <div class="detail-main-title">${task.premoji ? `<span class="task-premoji">${task.premoji}</span> ` : ''}${renderRichInlineText(task.title)}</div>
         ${notesHtml}
@@ -2221,6 +2168,13 @@ function openTaskViewModal(task, reorderType = null, dayNumber = null) {
         renderModalContent();
       });
     });
+
+    const btnPomodoro = document.getElementById('btnDetailStartPomodoro');
+    if (btnPomodoro) {
+      btnPomodoro.addEventListener('click', () => {
+        launchPomodoroForTask(task);
+      });
+    }
 
     const btnEdit = document.getElementById('btnDetailEditTask');
     if (btnEdit) {
@@ -2254,6 +2208,9 @@ function openTaskViewModal(task, reorderType = null, dayNumber = null) {
     };
     if (btnAddSub) btnAddSub.addEventListener('click', addSubtask);
     if (inputNewSub) {
+      if (typeof attachDefinitionAutocomplete === 'function') {
+        attachDefinitionAutocomplete(inputNewSub);
+      }
       inputNewSub.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -2546,6 +2503,330 @@ function openNoteEditModal(note) {
   });
   inputContent.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveNote(); }
+  });
+}
+
+function openTopicViewModal(topic) {
+  if (!topic) return;
+
+  const taskMap = new Map();
+  const collectTasks = (arr) => {
+    if (!Array.isArray(arr)) return;
+    arr.forEach((t) => {
+      if (t && t.id && !taskMap.has(t.id)) {
+        taskMap.set(t.id, t);
+      }
+    });
+  };
+  collectTasks(topic.tasks);
+  if (state.hubData) {
+    (state.hubData.days || []).forEach((d) => {
+      collectTasks((d.tasks || []).filter((t) => t.topic_id === topic.id));
+    });
+    collectTasks((state.hubData.today_tasks || []).filter((t) => t.topic_id === topic.id));
+    collectTasks((state.hubData.week_tasks || []).filter((t) => t.topic_id === topic.id));
+  }
+  const linkedTasks = Array.from(taskMap.values()).sort((a, b) => {
+    const rank = (t) => (t.is_done || t.status === 'done' ? 1 : (t.is_cancelled || t.status === 'cancelled' ? 2 : 0));
+    return rank(a) - rank(b);
+  });
+
+  const noteMap = new Map();
+  const collectNotes = (arr) => {
+    if (!Array.isArray(arr)) return;
+    arr.forEach((n) => {
+      if (n && n.id && !noteMap.has(n.id)) noteMap.set(n.id, n);
+    });
+  };
+  collectNotes(topic.notes);
+  if (state.hubData) {
+    collectNotes((state.hubData.notes || []).filter((n) => n.topic_id === topic.id));
+  }
+  const linkedNotes = Array.from(noteMap.values());
+
+  const tasksHtml = linkedTasks.length > 0
+    ? `
+      <div class="detail-section">
+        <div class="detail-section-title">Tareas asociadas (${linkedTasks.length})</div>
+        <div class="detail-linked-list">
+          ${linkedTasks.map((t) => {
+            const hasDetails = Boolean(t.description && t.description.trim());
+            return `
+              <div class="detail-linked-item detail-linked-task" data-task-id="${escapeHtml(t.id)}" role="button" tabindex="0">
+                <input type="checkbox" class="detail-topic-task-chk" data-task-id="${escapeHtml(t.id)}" ${t.is_done || t.status === 'done' ? 'checked' : ''} title="Completar tarea">
+                ${t.premoji ? `<span class="task-premoji">${t.premoji}</span>` : ''}
+                <span class="${t.is_done || t.status === 'done' ? 'task-title-done' : ''}" style="flex:1;min-width:0;">${renderRichInlineText(t.title || '')}</span>
+                ${hasDetails ? '<span class="task-has-desc-indicator" title="Tiene descripción o subtareas">...</span>' : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  const notesHtml = linkedNotes.length > 0
+    ? `
+      <div class="detail-section">
+        <div class="detail-section-title">Notas asociadas (${linkedNotes.length})</div>
+        <div class="detail-linked-list">
+          ${linkedNotes.map((n) => `
+            <button type="button" class="detail-linked-item detail-linked-note" data-note-id="${escapeHtml(n.id)}">
+              <span>📝</span>
+              <span style="flex:1;min-width:0;">${escapeHtml(n.title || 'Nota')}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  const emptyHtml = (linkedTasks.length === 0 && linkedNotes.length === 0)
+    ? `<div class="detail-empty">No hay tareas ni notas vinculadas a este topic todavía.</div>`
+    : '';
+
+  const html = `
+    <div class="detail-view-panel">
+      <div class="detail-meta-row">
+        <span class="detail-status-pill">🎯 Topic</span>
+        ${topic.project_id ? `<span class="task-project-tag" data-project-id="${escapeHtml(topic.project_id)}">${escapeHtml(topic.project_id)}</span>` : ''}
+        ${topic.created_at ? `<span class="detail-status-pill">📅 ${escapeHtml(topic.created_at)}</span>` : ''}
+        <button type="button" id="btnDetailEditTopic" class="btn-detail-edit-subtle" title="Editar topic">${EDIT_ICON_SVG}</button>
+      </div>
+      <div class="detail-main-title">${renderRichInlineText(topic.title || 'Topic')}</div>
+      ${tasksHtml}
+      ${notesHtml}
+      ${emptyHtml}
+      <div class="detail-add-subtask-row">
+        <input type="text" id="detailNewTopicTaskInput" class="edit-input" placeholder="+ Nueva tarea en este topic..." autocomplete="off">
+        <button type="button" id="btnDetailAddTopicTask" class="btn-add-subtask-plus" title="Añadir tarea al topic">+</button>
+      </div>
+    </div>
+  `;
+
+  openModal('Detalle de Topic', html);
+
+  if (!el.modalBody) return;
+  el.modalBody.querySelectorAll('a.inline-def-link').forEach((linkEl) => {
+    linkEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openExternalUrl(linkEl.href);
+    });
+  });
+
+  const btnEdit = document.getElementById('btnDetailEditTopic');
+  if (btnEdit) {
+    btnEdit.addEventListener('click', () => {
+      openTopicEditModal(topic);
+    });
+  }
+
+  el.modalBody.querySelectorAll('.task-project-tag').forEach((tagEl) => {
+    tagEl.addEventListener('click', (e) => {
+      const pid = (tagEl.dataset.projectId || tagEl.textContent || '').trim();
+      if (!pid || pid.toUpperCase() === 'POR_ASIGNAR') return;
+      e.stopPropagation();
+      closeModal();
+      if (typeof openProjectPage === 'function') {
+        openProjectPage(pid);
+      }
+    });
+  });
+
+  const reopenRefreshedTopic = () => {
+    const refreshed = (state.hubData && Array.isArray(state.hubData.topics))
+      ? (state.hubData.topics.find((tp) => tp.id === topic.id) || topic)
+      : topic;
+    openTopicViewModal(refreshed);
+  };
+
+  el.modalBody.querySelectorAll('.detail-topic-task-chk').forEach((chk) => {
+    chk.addEventListener('click', (e) => e.stopPropagation());
+    chk.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      const tid = chk.dataset.taskId;
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(tid)}/toggle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vault: state.currentVault,
+            year: state.activeYear,
+            week: state.activeWeekNumber
+          })
+        });
+        if (res.ok) {
+          await loadHub();
+          reopenRefreshedTopic();
+        }
+      } catch (err) {
+        console.error('Error cambiando estado de tarea en topic:', err);
+      }
+    });
+  });
+
+  el.modalBody.querySelectorAll('.detail-linked-task').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      if (e.target.closest('a.inline-def-link') || e.target.closest('.detail-topic-task-chk')) return;
+      const targetTask = linkedTasks.find((t) => t.id === btn.dataset.taskId);
+      if (targetTask) openTaskViewModal(targetTask);
+    });
+  });
+
+  el.modalBody.querySelectorAll('.detail-linked-note').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetNote = linkedNotes.find((n) => n.id === btn.dataset.noteId);
+      if (targetNote) openNoteViewModal(targetNote);
+    });
+  });
+
+  const inputNewTopicTask = document.getElementById('detailNewTopicTaskInput');
+  const btnAddTopicTask = document.getElementById('btnDetailAddTopicTask');
+  if (inputNewTopicTask && typeof attachDefinitionAutocomplete === 'function') {
+    attachDefinitionAutocomplete(inputNewTopicTask);
+  }
+  const addTopicTask = async () => {
+    const title = (inputNewTopicTask?.value || '').trim();
+    if (!title) {
+      if (inputNewTopicTask) inputNewTopicTask.focus();
+      return;
+    }
+    if (btnAddTopicTask) btnAddTopicTask.disabled = true;
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          title,
+          target: 'week',
+          topic_id: topic.id,
+          project_id: topic.project_id && topic.project_id !== 'POR_ASIGNAR' ? topic.project_id : null,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        await loadHub();
+        reopenRefreshedTopic();
+        showToast('Tarea añadida al topic', 'success');
+      }
+    } catch (err) {
+      console.error('Error creando tarea en topic:', err);
+      showToast('Error al crear la tarea en el topic', 'error');
+    } finally {
+      if (btnAddTopicTask) btnAddTopicTask.disabled = false;
+    }
+  };
+  if (btnAddTopicTask) btnAddTopicTask.addEventListener('click', addTopicTask);
+  if (inputNewTopicTask) {
+    inputNewTopicTask.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addTopicTask();
+      }
+    });
+  }
+}
+
+function openTopicEditModal(topic) {
+  if (!topic) return;
+  const fullTitle = topic.project_id && topic.project_id !== 'GENERAL' && topic.title && !topic.title.includes(topic.project_id)
+    ? `${topic.title} #[${topic.project_id}]`
+    : (topic.title || '');
+  const projects = (state.hubData && Array.isArray(state.hubData.projects)) ? state.hubData.projects : [];
+  const projOpts = buildProjectOnlyOptionsHtml(projects, topic.project_id || null);
+
+  openModal('Editar Topic', `
+    <div class="edit-form-box">
+      <input class="edit-input edit-topic-title" type="text" value="${escapeHtml(fullTitle)}" placeholder="Título del topic (ej: Core Engine #[Core])" autocomplete="off">
+      <div class="edit-actions-row">
+        <div class="edit-actions-left">
+          <select class="edit-select edit-topic-project" title="Proyecto del topic">${projOpts}</select>
+        </div>
+        <div class="edit-actions-right">
+          <button class="btn-edit-save btn-save-topic" type="button">Guardar ✓</button>
+          <button class="btn-edit-cancel btn-cancel-topic" type="button">Cancelar ✕</button>
+          <button class="btn-edit-delete btn-delete-topic" title="Eliminar topic" type="button">🗑️</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  if (!el.modalBody) return;
+  const inputTitle = el.modalBody.querySelector('.edit-topic-title');
+  const selectProject = el.modalBody.querySelector('.edit-topic-project');
+  const btnSave = el.modalBody.querySelector('.btn-save-topic');
+  const btnCancel = el.modalBody.querySelector('.btn-cancel-topic');
+  const btnDelete = el.modalBody.querySelector('.btn-delete-topic');
+
+  attachQuickProjectCreate(selectProject, 'project');
+  attachDefinitionAutocomplete(inputTitle);
+  setTimeout(() => inputTitle.focus(), 30);
+
+  async function saveTopic() {
+    const newTitle = inputTitle.value.trim();
+    if (!newTitle) return;
+    btnSave.disabled = true;
+    try {
+      const res = await fetch(`/api/topics/${topic.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          title: newTitle,
+          project_id: selectProject.value || null,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+        if (state.activeProjectPageId && typeof openProjectPage === 'function') {
+          await openProjectPage(state.activeProjectPageId, { preserveHistory: true });
+        }
+      }
+    } catch (err) {
+      console.error('Error guardando topic:', err);
+    } finally {
+      btnSave.disabled = false;
+    }
+  }
+
+  btnSave.addEventListener('click', saveTopic);
+  btnCancel.addEventListener('click', () => openTopicViewModal(topic));
+  btnDelete.addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar el topic "${topic.title}"?`)) return;
+    btnDelete.disabled = true;
+    try {
+      const res = await fetch(`/api/topics/${topic.id}?vault=${encodeURIComponent(state.currentVault || '')}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          year: state.activeYear,
+          week: state.activeWeekNumber
+        })
+      });
+      if (res.ok) {
+        closeModal();
+        await loadHub();
+        if (state.activeProjectPageId && typeof openProjectPage === 'function') {
+          await openProjectPage(state.activeProjectPageId, { preserveHistory: true });
+        }
+      }
+    } catch (err) {
+      console.error('Error eliminando topic:', err);
+    } finally {
+      btnDelete.disabled = false;
+    }
+  });
+
+  inputTitle.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveTopic(); }
+    if (e.key === 'Escape') { e.preventDefault(); openTopicViewModal(topic); }
   });
 }
 
@@ -3304,17 +3585,27 @@ async function openManageRecurringModal() {
       } else if (r.recurrence_type === 'interval_weeks') {
         schedDesc = `Cada ${r.interval_weeks} sem (${dayLabels[r.day_of_week] || 'V'})`;
       }
+      const recSubBadge = typeof buildSubtaskCountBadgeHtml === 'function'
+        ? buildSubtaskCountBadgeHtml(r.description)
+        : '';
+      const hasRecDesc = Boolean(r.description && String(r.description).trim());
+      const recDescBadge = !recSubBadge && hasRecDesc
+        ? `<span class="task-has-desc-indicator" title="Tiene descripción fija">...</span>`
+        : '';
       return `
         <div class="modal-list-item" style="${r.active ? '' : 'opacity:0.55;'}">
           <div style="flex:1;min-width:0;">
             <div>
               <span>${r.premoji || '🔄'}</span>
               <strong>${escapeHtml(r.title)}</strong>
+              ${recSubBadge}
+              ${recDescBadge}
               ${r.project_id ? `<span class="task-project-tag">${escapeHtml(r.project_id)}</span>` : ''}
             </div>
             <div style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(schedDesc)} • ${r.active ? '🟢 Activa' : '⏸️ Pausada'}</div>
           </div>
           <div style="display:flex;gap:6px;">
+            <button type="button" class="btn-edit-cancel btn-edit-rec" data-id="${r.id}" title="Editar plantilla y subtareas fijas">✏️</button>
             <button type="button" class="btn-edit-cancel btn-toggle-rec" data-id="${r.id}">${r.active ? '⏸️' : '▶️'}</button>
             <button type="button" class="btn-edit-delete btn-del-rec" data-id="${r.id}">🗑️</button>
           </div>
@@ -3325,7 +3616,8 @@ async function openManageRecurringModal() {
     el.modalBody.innerHTML = `
       <div class="modal-section-title">Nueva Tarea / Reunión Recurrente</div>
       <div class="edit-form-box" style="background:var(--bg-card);padding:10px;border-radius:var(--radius-md);border:1px solid var(--border);">
-        <input id="recTitleInput" class="edit-input" type="text" placeholder="Título (ej: Reunión: Daily Sync #[PROYECTO])">
+        <input id="recTitleInput" class="edit-input" type="text" placeholder="Título (ej: Reunión: Daily Sync #[PROYECTO])" autocomplete="off">
+        <textarea id="recDescInput" class="edit-textarea" rows="3" placeholder="Descripción o subtareas fijas para cada ocurrencia (ej: [ ] Revisar tablero)..." autocomplete="off"></textarea>
         <div class="modal-form-row">
           <select id="recTypeSelect" class="edit-select" style="flex:1;">
             <option value="weekly_days">📅 Días fijos de la semana</option>
@@ -3344,6 +3636,13 @@ async function openManageRecurringModal() {
       <div class="modal-section-title">Definiciones registradas (${list.length})</div>
       <div class="modal-list">${itemsHtml || '<div class="empty-state">No hay tareas recurrentes definidas.</div>'}</div>
     `;
+
+    const recTitleInput = document.getElementById('recTitleInput');
+    const recDescInput = document.getElementById('recDescInput');
+    if (typeof attachDefinitionAutocomplete === 'function') {
+      if (recTitleInput) attachDefinitionAutocomplete(recTitleInput);
+      if (recDescInput) attachDefinitionAutocomplete(recDescInput);
+    }
 
     // Eventos de selección de días
     const recTypeSelect = document.getElementById('recTypeSelect');
@@ -3370,6 +3669,7 @@ async function openManageRecurringModal() {
     document.getElementById('btnCreateRec').addEventListener('click', async () => {
       const title = document.getElementById('recTitleInput').value.trim();
       if (!title) return;
+      const description = document.getElementById('recDescInput')?.value ?? '';
       const rtype = recTypeSelect.value;
       const selectedDays = Array.from(el.modalBody.querySelectorAll('.weekday-pill.active')).map((p) => parseInt(p.dataset.day, 10));
       const resCreate = await fetch('/api/recurring', {
@@ -3378,6 +3678,7 @@ async function openManageRecurringModal() {
         body: JSON.stringify({
           vault: state.currentVault,
           title: title,
+          description: description,
           recurrence_type: rtype,
           days_of_week: selectedDays,
           interval_weeks: parseInt(recIntervalInput.value, 10) || 1,
@@ -3391,6 +3692,14 @@ async function openManageRecurringModal() {
         openManageRecurringModal();
         showToast('Tarea recurrente creada e inyectada', 'success');
       }
+    });
+
+    el.modalBody.querySelectorAll('.btn-edit-rec').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const recObj = list.find((item) => item.id === btn.dataset.id);
+        if (!recObj) return;
+        openEditRecurringTemplateModal(recObj);
+      });
     });
 
     el.modalBody.querySelectorAll('.btn-toggle-rec').forEach((btn) => {
@@ -3418,8 +3727,69 @@ async function openManageRecurringModal() {
   }
 }
 
+function openEditRecurringTemplateModal(rec) {
+  if (!rec || !rec.id) return;
+  openModal(`✏️ Editar Plantilla Recurrente (${rec.id})`, `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Título</label>
+        <input id="editRecTitleInput" class="edit-input" type="text" value="${escapeHtml(rec.title || '')}" autocomplete="off" style="width:100%;">
+      </div>
+      <div>
+        <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Descripción / Subtareas fijas (se aplicarán a nuevas ocurrencias)</label>
+        <textarea id="editRecDescInput" class="edit-textarea" rows="5" placeholder="[ ] Subtarea 1..." autocomplete="off" style="width:100%;">${escapeHtml(rec.description || '')}</textarea>
+      </div>
+      <div class="edit-actions" style="justify-content:flex-end;">
+        <button type="button" id="btnCancelEditRec" class="btn-edit-cancel">Volver</button>
+        <button type="button" id="btnSaveEditRec" class="btn-edit-save">Guardar plantilla</button>
+      </div>
+    </div>
+  `);
+
+  const titleInput = document.getElementById('editRecTitleInput');
+  const descInput = document.getElementById('editRecDescInput');
+  if (typeof attachDefinitionAutocomplete === 'function') {
+    if (titleInput) attachDefinitionAutocomplete(titleInput);
+    if (descInput) attachDefinitionAutocomplete(descInput);
+  }
+
+  document.getElementById('btnCancelEditRec')?.addEventListener('click', () => {
+    openManageRecurringModal();
+  });
+
+  const btnSave = document.getElementById('btnSaveEditRec');
+  btnSave?.addEventListener('click', async () => {
+    const newTitle = (titleInput?.value || '').trim();
+    const newDesc = descInput?.value ?? '';
+    if (!newTitle) {
+      showToast('El título no puede estar vacío', 'error');
+      return;
+    }
+    btnSave.disabled = true;
+    try {
+      const res = await fetch(`/api/recurring/${encodeURIComponent(rec.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          title: newTitle,
+          description: newDesc
+        })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      showToast('Plantilla recurrente actualizada', 'success');
+      openManageRecurringModal();
+    } catch (err) {
+      console.error('Error actualizando plantilla recurrente:', err);
+      showToast('No se pudo actualizar la plantilla', 'error');
+    } finally {
+      btnSave.disabled = false;
+    }
+  });
+}
+
 async function openProjectsOverviewModal(activeFilter = 'all') {
-  openModal('📊 Estado Global de Proyectos y Métricas', `<div>Calculando métricas...</div>`);
+  openModal('📊 Estado Global de Proyectos y Métricas', `<div>Calculando métricas...</div>`, { variant: 'fullscreen' });
   try {
     const res = await fetch(`/api/projects?vault=${encodeURIComponent(state.currentVault || '')}`);
     const data = await res.json();
@@ -3438,6 +3808,25 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
       resolved: allProjects.filter((p) => normStatus(p.status) === 'resolved').length
     };
 
+    const persistProjectsOrder = async (newAllOrderIds) => {
+      try {
+        const reorderRes = await fetch('/api/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vault: state.currentVault,
+            type: 'projects',
+            ids: newAllOrderIds
+          })
+        });
+        if (!reorderRes.ok) throw new Error(`HTTP ${reorderRes.status}`);
+        await loadHub();
+      } catch (err) {
+        console.error('Error reordenando proyectos:', err);
+        showToast('No se pudo guardar el orden de proyectos', 'error');
+      }
+    };
+
     const renderList = (filterVal) => {
       const filtered = filterVal === 'all'
         ? allProjects
@@ -3446,27 +3835,32 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
       const projRows = filtered.map((p) => {
         const s = p.stats || {};
         const st = normStatus(p.status);
+        const pct = s.completion_rate ?? p.progress_pct ?? 0;
+        const hasSubtitle = Boolean(p.name && p.name !== p.id);
+        const tooltipText = hasSubtitle ? `${p.id} — ${p.name}` : p.id;
         return `
-          <div class="modal-list-item proj-card-${st}" style="flex-direction:column;align-items:stretch;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div class="proj-card-header-link" data-id="${escapeHtml(p.id)}" style="min-width:0;flex:1;cursor:pointer;" title="Abrir página de ${escapeHtml(p.id)}">
-                <strong>📁 ${escapeHtml(p.id)}</strong>
-                <span style="color:var(--text-muted);font-size:0.8rem;margin-left:6px;">${escapeHtml(p.name || '')}</span>
+          <div class="modal-list-item proj-card-${st} proj-overview-card" data-id="${escapeHtml(p.id)}" draggable="true">
+            <div class="proj-overview-top-row">
+              <div class="proj-overview-title-group">
+                <span class="drag-handle-item" title="Arrastrar para reordenar" style="cursor:grab;">⋮⋮</span>
+                <div class="proj-card-header-link" data-id="${escapeHtml(p.id)}" title="Abrir ${escapeHtml(tooltipText)}">
+                  <div class="proj-card-id"><strong>${escapeHtml(p.id)}</strong></div>
+                  ${hasSubtitle ? `<div class="proj-card-subtitle">${escapeHtml(p.name)}</div>` : ''}
+                </div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" class="btn-edit-cancel btn-open-project-page" data-id="${escapeHtml(p.id)}" title="Abrir página del proyecto">📂 Abrir →</button>
-                <select class="edit-select proj-status-select" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
-                  <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
-                  <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
-                  <option value="resolved" ${st === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
-                </select>
-                <span style="font-family:var(--font-mono);font-size:0.8rem;font-weight:700;color:var(--success);">${s.completion_rate ?? p.progress_pct ?? 0}%</span>
+              <select class="edit-select proj-status-select proj-status-pill" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
+                <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
+                <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
+                <option value="resolved" ${st === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
+              </select>
+            </div>
+            <div class="proj-overview-progress-wrap">
+              <div class="proj-overview-pct">${pct}%</div>
+              <div class="progress-bar-track">
+                <div class="progress-bar-fill" style="width:${Math.min(100, pct)}%;"></div>
               </div>
             </div>
-            <div class="progress-bar-track">
-              <div class="progress-bar-fill" style="width:${Math.min(100, s.completion_rate ?? p.progress_pct ?? 0)}%;"></div>
-            </div>
-            <div style="display:flex;gap:12px;font-size:0.75rem;color:var(--text-muted);margin-top:4px;flex-wrap:wrap;">
+            <div class="proj-overview-stats-row">
               <span>✅ Hechas: ${s.done_tasks ?? p.done_tasks ?? 0}</span>
               <span>⏳ Pendientes: ${s.pending_tasks ?? p.pending_tasks ?? 0}</span>
               <span>🗂️ En Backlog: ${s.backlog_tasks ?? p.backlog_count ?? 0}</span>
@@ -3479,6 +3873,73 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
       const listEl = document.getElementById('projectsOverviewList');
       if (listEl) {
         listEl.innerHTML = projRows || '<div class="empty-state">No hay proyectos en este estado.</div>';
+
+        const moveProjectByOffset = async (pid, offset) => {
+          const curIdx = filtered.findIndex((item) => item.id === pid);
+          const targetIdx = curIdx + offset;
+          if (curIdx < 0 || targetIdx < 0 || targetIdx >= filtered.length) return;
+          const neighborId = filtered[targetIdx].id;
+          const allIdxA = allProjects.findIndex((item) => item.id === pid);
+          const allIdxB = allProjects.findIndex((item) => item.id === neighborId);
+          if (allIdxA < 0 || allIdxB < 0) return;
+          const tmp = allProjects[allIdxA];
+          allProjects[allIdxA] = allProjects[allIdxB];
+          allProjects[allIdxB] = tmp;
+          renderList(filterVal);
+          await persistProjectsOrder(allProjects.map((item) => item.id));
+        };
+
+        listEl.querySelectorAll('.btn-proj-move-up').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await moveProjectByOffset(btn.dataset.id, -1);
+          });
+        });
+
+        listEl.querySelectorAll('.btn-proj-move-down').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await moveProjectByOffset(btn.dataset.id, 1);
+          });
+        });
+
+        let draggedId = null;
+        listEl.querySelectorAll('.modal-list-item[data-id]').forEach((cardEl) => {
+          cardEl.addEventListener('dragstart', (e) => {
+            draggedId = cardEl.dataset.id;
+            cardEl.style.opacity = '0.5';
+            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          });
+          cardEl.addEventListener('dragend', () => {
+            cardEl.style.opacity = '';
+            draggedId = null;
+          });
+          cardEl.addEventListener('dragover', (e) => {
+            e.preventDefault();
+          });
+          cardEl.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            const targetId = cardEl.dataset.id;
+            if (!draggedId || !targetId || draggedId === targetId) return;
+            const fromIdx = allProjects.findIndex((item) => item.id === draggedId);
+            const toIdx = allProjects.findIndex((item) => item.id === targetId);
+            if (fromIdx < 0 || toIdx < 0) return;
+            const [moved] = allProjects.splice(fromIdx, 1);
+            allProjects.splice(toIdx, 0, moved);
+            renderList(filterVal);
+            await persistProjectsOrder(allProjects.map((item) => item.id));
+          });
+        });
+
+        listEl.querySelectorAll('.btn-rename-project').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const pid = btn.dataset.id;
+            const projObj = allProjects.find((item) => item.id === pid);
+            if (!projObj) return;
+            openProjectRenameModal(projObj, () => openProjectsOverviewModal(filterVal));
+          });
+        });
         listEl.querySelectorAll('.proj-card-header-link, .btn-open-project-page').forEach((trigger) => {
           trigger.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3609,6 +4070,94 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
     });
   } catch (err) {
     el.modalBody.innerHTML = `<div class="empty-state">Error cargando métricas de proyectos.</div>`;
+  }
+}
+
+function openProjectRenameModal(project, onSuccess = null) {
+  if (!project || !project.id) return;
+  const oldId = project.id;
+  openModal(`✏️ Renombrar Proyecto (${oldId})`, `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Identificador / Tag (#[ID])</label>
+        <input id="renameProjIdInput" class="edit-input" type="text" value="${escapeHtml(oldId)}" autocomplete="off" style="width:100%;text-transform:uppercase;">
+      </div>
+      <div>
+        <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Nombre descriptivo</label>
+        <input id="renameProjNameInput" class="edit-input" type="text" value="${escapeHtml(project.name || '')}" autocomplete="off" style="width:100%;">
+      </div>
+      <div>
+        <label style="display:block;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Descripción (opcional)</label>
+        <textarea id="renameProjDescInput" class="edit-textarea" rows="3" style="width:100%;">${escapeHtml(project.description || '')}</textarea>
+      </div>
+      <div style="font-size:0.76rem;color:var(--text-muted);background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;">
+        ⚠️ Cambiar el identificador actualizará en cascada todas las tareas, notas, temas, ideas, recurrentes, páginas de proyecto y bitácoras semanales.
+      </div>
+      <div class="edit-actions" style="justify-content:flex-end;">
+        <button type="button" id="btnCancelRenameProj" class="btn-edit-cancel">Cancelar</button>
+        <button type="button" id="btnSaveRenameProj" class="btn-edit-save">Guardar cambios</button>
+      </div>
+    </div>
+  `);
+
+  const idInput = document.getElementById('renameProjIdInput');
+  const nameInput = document.getElementById('renameProjNameInput');
+  const descInput = document.getElementById('renameProjDescInput');
+  const btnCancel = document.getElementById('btnCancelRenameProj');
+  const btnSave = document.getElementById('btnSaveRenameProj');
+
+  if (btnCancel) {
+    btnCancel.addEventListener('click', () => {
+      closeModal();
+      if (typeof onSuccess === 'function') onSuccess(null);
+    });
+  }
+
+  if (btnSave) {
+    btnSave.addEventListener('click', async () => {
+      const newId = (idInput?.value || '').trim();
+      const newName = (nameInput?.value || '').trim();
+      const newDesc = descInput?.value ?? '';
+      if (!newId) {
+        showToast('El identificador del proyecto no puede estar vacío', 'error');
+        idInput?.focus();
+        return;
+      }
+      btnSave.disabled = true;
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(oldId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vault: state.currentVault,
+            new_id: newId,
+            name: newName || newId,
+            description: newDesc
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const finalId = data.project?.id || newId.toUpperCase();
+        showToast(
+          data.id_changed
+            ? `✅ Proyecto renombrado: ${oldId} → ${finalId}`
+            : `✅ Proyecto ${finalId} actualizado`,
+          'success'
+        );
+        closeModal();
+        await loadHub();
+        if (typeof onSuccess === 'function') {
+          await onSuccess(data);
+        }
+      } catch (err) {
+        console.error('Error renombrando proyecto:', err);
+        showToast(err.message || 'No se pudo renombrar el proyecto', 'error');
+      } finally {
+        btnSave.disabled = false;
+      }
+    });
   }
 }
 
@@ -4157,6 +4706,13 @@ function updatePomodoroTaskOptions(data) {
     el.pomoTaskSelect.appendChild(opt);
   });
   if (prevVal) el.pomoTaskSelect.value = prevVal;
+  updatePomoCompleteTaskBtn();
+}
+
+function updatePomoCompleteTaskBtn() {
+  if (!el.btnPomoCompleteTask) return;
+  const hasTask = Boolean(el.pomoTaskSelect && el.pomoTaskSelect.value);
+  el.btnPomoCompleteTask.style.display = hasTask ? 'block' : 'none';
 }
 
 function formatPomoTime(secs) {
@@ -4170,14 +4726,92 @@ function togglePomodoroWidget(forceShow = null) {
   const isHidden = el.pomodoroWidget.style.display === 'none';
   const nextShow = forceShow !== null ? forceShow : isHidden;
   el.pomodoroWidget.style.display = nextShow ? 'block' : 'none';
-  if (!nextShow && el.pomodoroBackdrop) {
+  if (nextShow && isHidden) {
+    pomoState.blurActive = true;
+    if (el.pomodoroBackdrop) el.pomodoroBackdrop.style.display = 'block';
+    if (el.btnPomoBlurToggle) el.btnPomoBlurToggle.classList.add('active');
+  } else if (!nextShow && el.pomodoroBackdrop) {
     el.pomodoroBackdrop.style.display = 'none';
     pomoState.blurActive = false;
     if (el.btnPomoBlurToggle) el.btnPomoBlurToggle.classList.remove('active');
   }
 }
 
+function launchPomodoroForTask(task) {
+  if (!task || !task.id) return;
+  if (el.pomoTaskSelect) {
+    const exists = Array.from(el.pomoTaskSelect.options).some((opt) => opt.value === task.id);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = task.id;
+      opt.textContent = `${task.premoji || '📋'} ${task.title}`;
+      el.pomoTaskSelect.appendChild(opt);
+    }
+    el.pomoTaskSelect.value = task.id;
+  }
+  updatePomoCompleteTaskBtn();
+  closeModal();
+  togglePomodoroWidget(true);
+  if (el.pomodoroWidget) {
+    el.pomodoroWidget.classList.remove('minimized');
+  }
+  if (!pomoState.running && el.btnPomoStartPause) {
+    el.btnPomoStartPause.click();
+  }
+}
+
+async function finishPomodoroIfTaskCompleted(taskId) {
+  if (!taskId || !el.pomoTaskSelect || el.pomoTaskSelect.value !== taskId) return;
+
+  const wasRunning = pomoState.running;
+  const activeModeBtn = el.pomodoroWidget?.querySelector('.btn-pomo-mode.active');
+  const isWorkMode = !activeModeBtn || activeModeBtn.dataset.mode === 'work';
+  const elapsedMinutes = isWorkMode
+    ? Math.floor((pomoState.totalSeconds - pomoState.remainingSeconds) / 60)
+    : 0;
+
+  if (pomoState.intervalId) {
+    clearInterval(pomoState.intervalId);
+    pomoState.intervalId = null;
+  }
+  pomoState.running = false;
+  if (el.btnPomoStartPause) el.btnPomoStartPause.textContent = '▶ Iniciar';
+  pomoState.remainingSeconds = pomoState.totalSeconds;
+  if (el.pomoTimeDisplay) {
+    el.pomoTimeDisplay.textContent = formatPomoTime(pomoState.remainingSeconds);
+  }
+
+  el.pomoTaskSelect.value = '';
+  updatePomoCompleteTaskBtn();
+  togglePomodoroWidget(false);
+
+  if (elapsedMinutes >= 1) {
+    try {
+      await fetch(`/api/tasks/${encodeURIComponent(taskId)}/pomodoro`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vault: state.currentVault,
+          minutes: elapsedMinutes
+        })
+      });
+      showToast(`🍅 Temporizador finalizado (+${elapsedMinutes} min registrados)`, 'success');
+    } catch (err) {
+      console.error('Error registrando tiempo Pomodoro al completar tarea:', err);
+    }
+  } else if (wasRunning) {
+    showToast('🍅 Temporizador finalizado al completar la tarea', 'info');
+  }
+}
+
 function setupPomodoroWidget() {
+  const btnPomodoroHeader = document.getElementById('btnPomodoro');
+  if (btnPomodoroHeader) {
+    btnPomodoroHeader.addEventListener('click', () => {
+      togglePomodoroWidget();
+    });
+  }
+
   if (!el.pomodoroWidget) return;
 
   const renderTime = () => {
@@ -4278,6 +4912,78 @@ function setupPomodoroWidget() {
     el.btnPomoClose.addEventListener('click', () => {
       stopTimer();
       togglePomodoroWidget(false);
+    });
+  }
+
+  if (el.pomoTaskSelect) {
+    el.pomoTaskSelect.addEventListener('change', () => {
+      updatePomoCompleteTaskBtn();
+    });
+  }
+
+  if (el.btnPomoCompleteTask) {
+    el.btnPomoCompleteTask.addEventListener('click', async () => {
+      const taskId = el.pomoTaskSelect?.value;
+      if (!taskId) return;
+      el.btnPomoCompleteTask.disabled = true;
+
+      const activeModeBtn = el.pomodoroWidget.querySelector('.btn-pomo-mode.active');
+      const isWorkMode = !activeModeBtn || activeModeBtn.dataset.mode === 'work';
+      const elapsedMinutes = isWorkMode
+        ? Math.floor((pomoState.totalSeconds - pomoState.remainingSeconds) / 60)
+        : 0;
+
+      stopTimer();
+      pomoState.remainingSeconds = pomoState.totalSeconds;
+      renderTime();
+
+      try {
+        if (elapsedMinutes >= 1) {
+          await fetch(`/api/tasks/${encodeURIComponent(taskId)}/pomodoro`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              vault: state.currentVault,
+              minutes: elapsedMinutes
+            })
+          });
+        }
+
+        const allHubTasks = [...(state.hubData?.today_tasks || []), ...(state.hubData?.week_tasks || [])];
+        const existingTask = allHubTasks.find((t) => t.id === taskId);
+        if (existingTask && existingTask.is_done) {
+          showToast('✅ La tarea ya estaba completada', 'info');
+        } else {
+          const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/toggle`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              vault: state.currentVault,
+              year: state.activeYear,
+              week: state.activeWeekNumber
+            })
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          playAllDoneSound();
+          triggerCelebrationEffect();
+          showToast(
+            elapsedMinutes >= 1
+              ? `✅ Tarea finalizada (+${elapsedMinutes} min Pomodoro)`
+              : '✅ ¡Tarea finalizada!',
+            'success'
+          );
+        }
+
+        if (el.pomoTaskSelect) el.pomoTaskSelect.value = '';
+        updatePomoCompleteTaskBtn();
+        togglePomodoroWidget(false);
+        await loadHub();
+      } catch (err) {
+        console.error('Error finalizando tarea desde Pomodoro:', err);
+        showToast('Error al finalizar la tarea', 'error');
+      } finally {
+        el.btnPomoCompleteTask.disabled = false;
+      }
     });
   }
 }

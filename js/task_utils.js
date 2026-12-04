@@ -127,6 +127,16 @@ function parseTaskDescriptionLines(description) {
   return items;
 }
 
+function buildSubtaskCountBadgeHtml(description) {
+  if (!description) return '';
+  const items = parseTaskDescriptionLines(description);
+  const subtasks = items.filter((i) => i.isSubtask);
+  if (subtasks.length === 0) return '';
+  const doneCount = subtasks.filter((s) => s.done).length;
+  const stateCls = doneCount === subtasks.length ? 'completed' : 'in-progress';
+  return `<span class="task-count-badge task-subtask-badge ${stateCls}" title="Subtareas completadas (${doneCount}/${subtasks.length})">[${doneCount}/${subtasks.length}]</span>`;
+}
+
 function isProjectSelectable(project, selectedProjectId = null) {
   if (!project || !project.id || project.id === 'POR_ASIGNAR') return false;
   if (selectedProjectId && project.id === selectedProjectId) return true;
@@ -151,10 +161,13 @@ function createSubtasksEditor(containerEl, initialSubtasks = []) {
     row.className = 'subtask-editor-row';
     row.innerHTML = `
       <input type="checkbox" class="subtask-editor-chk" ${done ? 'checked' : ''} title="Marcar completada">
-      <input type="text" class="edit-input subtask-editor-input" value="${escapeHtml(text)}" placeholder="Paso o subtarea...">
+      <input type="text" class="edit-input subtask-editor-input" value="${escapeHtml(text)}" placeholder="Paso o subtarea..." autocomplete="off">
       <button type="button" class="btn-remove-subtask" title="Quitar subtarea">✕</button>
     `;
     const input = row.querySelector('.subtask-editor-input');
+    if (typeof attachDefinitionAutocomplete === 'function') {
+      attachDefinitionAutocomplete(input);
+    }
     row.querySelector('.btn-remove-subtask').addEventListener('click', (e) => {
       e.stopPropagation();
       row.remove();
