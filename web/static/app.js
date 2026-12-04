@@ -153,7 +153,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.6.2';
+const APP_PWA_VERSION = 'v2.6.3';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
