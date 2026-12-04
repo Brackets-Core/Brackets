@@ -994,6 +994,25 @@ class TestHttpServerIntegration(unittest.TestCase):
         md_text = BitacoraRenderer.render_week(week, mgr)
         self.assertIn("- ### [BRACKETS] Arquitectura", md_text)
 
+    def test_topic_includes_linked_tasks_and_notes(self):
+        """Verifica que get_hub_data y get_project_detail devuelvan tareas y notas asociadas al Topic."""
+        top = self.service.create_topic("HttpVault", title="Core Engine #[CORE]", year=2026, week_number=40)["topic"]
+        t_week = self.service.create_task("HttpVault", title="Tarea en Topic", target="week", topic_id=top["id"], year=2026, week_number=40)["task"]
+        t_other = self.service.create_task("HttpVault", title="Tarea Backlog en Topic", target="week", topic_id=top["id"], year=2026, week_number=41)["task"]
+        n_top = self.service.create_note("HttpVault", title="Nota Topic", content=["Detalle"], topic_id=top["id"], year=2026, week_number=40)["note"]
+
+        hub = self.service.get_hub_data("HttpVault", year=2026, week_number=40)
+        hub_topic = next(t for t in hub["topics"] if t["id"] == top["id"])
+        linked_task_ids = {t["id"] for t in hub_topic.get("tasks", [])}
+        self.assertIn(t_week["id"], linked_task_ids)
+        self.assertIn(t_other["id"], linked_task_ids)
+        self.assertTrue(any(n["id"] == n_top["id"] for n in hub_topic.get("notes", [])))
+        self.assertTrue(any(n.get("topic_id") == top["id"] for n in hub["notes"] if n["id"] == n_top["id"]))
+
+        proj_detail = self.service.get_project_detail("HttpVault", "CORE")
+        proj_topic = next(t for t in proj_detail["topics"] if t["id"] == top["id"])
+        self.assertIn(t_week["id"], {t["id"] for t in proj_topic.get("tasks", [])})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,5 +3,5 @@
 Single source of truth for package/runtime versioning.
 """
 
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 VERSION_NAME = "Refactorizacion Arquitectonica"

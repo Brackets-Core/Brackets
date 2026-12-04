@@ -442,3 +442,75 @@ test('parseRecurringTasksYaml: handles empty or comment-only input', () => {
   assert.deepEqual(parseRecurringTasksYaml(null), []);
   assert.deepEqual(parseRecurringTasksYaml('# only comment\nrecurring_tasks: []\n'), []);
 });
+
+// =============================================================================
+// 6. createSubtasksEditor autocomplete attachment (@mentions & [defs])
+// =============================================================================
+test('createSubtasksEditor: attaches autocomplete to initial and dynamically added subtask inputs', () => {
+  const attachedInputs = [];
+  const makeEl = (tagName = 'div') => {
+    const el = {
+      tagName,
+      className: '',
+      value: '',
+      checked: false,
+      children: [],
+      listeners: {},
+      focused: false,
+      innerHTML: '',
+      addEventListener(type, fn) {
+        this.listeners[type] = fn;
+      },
+      focus() {
+        this.focused = true;
+      },
+      remove() {},
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      querySelector(sel) {
+        if (sel === '.subtasks-editor-rows') {
+          if (!this._rowsEl) this._rowsEl = makeEl('div');
+          return this._rowsEl;
+        }
+        if (sel === '.btn-add-subtask-plus') {
+          if (!this._btnAdd) this._btnAdd = makeEl('button');
+          return this._btnAdd;
+        }
+        if (sel === '.subtask-editor-input') {
+          if (!this._inputEl) this._inputEl = makeEl('input');
+          return this._inputEl;
+        }
+        if (sel === '.btn-remove-subtask') {
+          if (!this._btnRem) this._btnRem = makeEl('button');
+          return this._btnRem;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.subtask-editor-row' && this._rowsEl) {
+          return this._rowsEl.children;
+        }
+        return [];
+      }
+    };
+    return el;
+  };
+
+  const sandbox = {
+    document: { createElement: (t) => makeEl(t) },
+    escapeHtml: (s) => String(s ?? ''),
+    attachDefinitionAutocomplete: (inp) => attachedInputs.push(inp)
+  };
+  const fnSource = extractFunctionSource(taskUtilsSource, 'createSubtasksEditor');
+  vm.runInNewContext(`${fnSource}\nthis.createSubtasksEditor = createSubtasksEditor;`, sandbox);
+
+  const container = makeEl('div');
+  sandbox.createSubtasksEditor(container, [{ text: 'Paso inicial', done: false }]);
+  assert.equal(attachedInputs.length, 1);
+
+  const btnAdd = container.querySelector('.btn-add-subtask-plus');
+  btnAdd.listeners.click({ stopPropagation() {} });
+  assert.equal(attachedInputs.length, 2);
+});

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -116,6 +117,29 @@ class PlanningServiceMixin:
             raise ValueError(f"Tarea recurrente {recurring_id} no encontrada.")
         return {"success": True, "id": rec.id, "active": rec.active}
 
+    def update_recurring(
+        self,
+        vault_identifier: Optional[str] = None,
+        recurring_id: str = "",
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Actualiza título y/o descripción/subtareas fijas de una definición recurrente."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        rec = mgr.update_recurring_task(recurring_id, title=title, description=description)
+        if not rec:
+            raise ValueError(f"Tarea recurrente {recurring_id} no encontrada.")
+        return {
+            "success": True,
+            "recurring_task": {
+                "id": rec.id,
+                "title": rec.title,
+                "description": rec.description,
+                "active": rec.active,
+            },
+        }
+
     def delete_recurring(self, vault_identifier: Optional[str] = None, recurring_id: str = "") -> Dict[str, Any]:
         """Elimina una definición de tarea recurrente."""
         vault_path = self.resolve_vault_path(vault_identifier)
@@ -166,7 +190,7 @@ class PlanningServiceMixin:
                 "status": norm_status,
                 "stats": stats
             })
-        projects_serialized.sort(key=lambda p: (order.get(p["status"], 9), p["id"]))
+        projects_serialized.sort(key=lambda p: order.get(p["status"], 9))
 
         return {
             "total_projects": raw_metrics.get("total_projects", 0),
@@ -214,30 +238,74 @@ class PlanningServiceMixin:
         project_id: str = "",
         status: Optional[str] = None,
         name: Optional[str] = None,
-        description: Optional[str] = None
+        description: Optional[str] = None,
+        new_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Actualiza estado, nombre o descripción de un proyecto existente."""
+        """Actualiza estado, nombre, descripción o renombra en cascada el ID de un proyecto existente."""
         vault_path = self.resolve_vault_path(vault_identifier)
         mgr = self.get_entity_manager(vault_path)
-        pid = mgr.normalize_project_id(project_id)
-        if not pid or pid not in mgr.projects:
-            raise ValueError(f"Proyecto {project_id} no encontrado.")
-        proj = mgr.projects[pid]
+        rename_res = mgr.rename_project(
+            old_project_id=project_id,
+            new_project_id=new_id,
+            new_name=name,
+            new_description=description,
+        )
+        proj = rename_res["project"]
+        old_pid = rename_res["old_id"]
+        target_pid = rename_res["new_id"]
+        id_changed = rename_res["id_changed"]
+
         if status is not None:
             proj.status = mgr.normalize_project_status(status)
-        if name is not None and name.strip():
-            proj.name = name.strip()
-        if description is not None:
-            proj.description = description.strip() if description.strip() else None
-        mgr.save_projects()
+            mgr.save_projects()
+
+        weeks_updated = 0
+        if id_changed:
+            if os.path.isdir(mgr.weeks_dir):
+                for fname in sorted(os.listdir(mgr.weeks_dir)):
+                    m_wk = re.match(r"^(\d{4})-W(\d{1,2})\.yaml$", fname)
+                    if m_wk:
+                        mgr.load_week(int(m_wk.group(1)), int(m_wk.group(2)))
+
+            for week in mgr.weeks.values():
+                week_tids = list(week.week_task_ids) + [tid for d in week.days for tid in d.task_ids]
+                has_proj_item = (
+                    any(mgr.tasks.get(tid) and mgr.tasks[tid].project_id == target_pid for tid in week_tids)
+                    or any(mgr.topics.get(tpid) and mgr.topics[tpid].project_id == target_pid for tpid in week.topic_ids)
+                    or any(mgr.notes.get(nid) and mgr.notes[nid].project_id == target_pid for nid in week.note_ids)
+                )
+                if has_proj_item:
+                    self._render_and_save_week_md(vault_path, week, mgr)
+                    weeks_updated += 1
+
+            backlog_path = os.path.join(vault_path, "[📋PROJECTS]✅BackLog.md")
+            if os.path.exists(backlog_path):
+                BitacoraRenderer.render_and_save_backlog(
+                    mgr, backlog_path, scheduled_task_ids=mgr.get_scheduled_task_ids()
+                )
+
+        from generators.project_page_renderer import ProjectPageRenderer
+
+        old_page = ProjectPageRenderer.get_project_page_path(vault_path, old_pid)
+        new_page = ProjectPageRenderer.get_project_page_path(vault_path, target_pid)
+        if id_changed and os.path.exists(old_page) and old_page != new_page:
+            os.makedirs(os.path.dirname(new_page), exist_ok=True)
+            os.replace(old_page, new_page)
+            ProjectPageRenderer.render_and_save_project(vault_path, target_pid, mgr)
+        elif os.path.exists(new_page):
+            ProjectPageRenderer.render_and_save_project(vault_path, target_pid, mgr)
+
         return {
             "success": True,
+            "old_id": old_pid,
+            "id_changed": id_changed,
+            "updated_counts": {**rename_res["updated_counts"], "weeks": weeks_updated},
             "project": {
                 "id": proj.id,
                 "name": proj.name,
                 "description": proj.description,
-                "status": proj.status
-            }
+                "status": proj.status,
+            },
         }
 
     def get_backlog(
@@ -546,6 +614,26 @@ class PlanningServiceMixin:
                     "project_id": top.project_id,
                     "status": top.status,
                     "created_at": top.created_at,
+                    "tasks": [
+                        self._serialize_task(t)
+                        for t in sorted(
+                            (t for t in mgr.tasks.values() if t.topic_id == top.id),
+                            key=lambda x: (0 if x.is_pending else (1 if x.is_done else 2), x.id),
+                        )
+                    ],
+                    "notes": [
+                        {
+                            "id": n.id,
+                            "title": n.title or "Sin título",
+                            "project_id": n.project_id,
+                            "topic_id": n.topic_id,
+                            "content": n.content,
+                        }
+                        for n in sorted(
+                            (n for n in mgr.notes.values() if n.topic_id == top.id),
+                            key=lambda x: x.id,
+                        )
+                    ],
                 }
                 for top in proj_topics
             ],

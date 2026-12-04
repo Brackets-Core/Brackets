@@ -51,6 +51,46 @@
     return next;
   }
 
+  const STORAGE_KEY_TOPIC_LINKS = 'brackets_gh_topic_links_v1';
+
+  function loadTopicLinksMap() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return {};
+      const raw = localStorage.getItem(STORAGE_KEY_TOPIC_LINKS);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveTopicLinksMap(map) {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return;
+      localStorage.setItem(STORAGE_KEY_TOPIC_LINKS, JSON.stringify(map || {}));
+    } catch (_) {}
+  }
+
+  function getTopicLinkId(vaultId, kind, title) {
+    const vid = typeof vaultId === 'object' && vaultId ? vaultId.id : vaultId;
+    const normTitle = String(title || '').trim().toLowerCase();
+    if (!vid || !normTitle) return null;
+    const map = loadTopicLinksMap();
+    return map[`${vid}:${kind}:${normTitle}`] || null;
+  }
+
+  function setTopicLinkId(vaultId, kind, title, topicId) {
+    const vid = typeof vaultId === 'object' && vaultId ? vaultId.id : vaultId;
+    const normTitle = String(title || '').trim().toLowerCase();
+    if (!vid || !normTitle) return;
+    const map = loadTopicLinksMap();
+    const key = `${vid}:${kind}:${normTitle}`;
+    if (topicId) map[key] = topicId;
+    else delete map[key];
+    saveTopicLinksMap(map);
+  }
+
   // Catálogo base de tipos de tarea y premojis (compatible con task_types.yaml)
   const DEFAULT_TASK_TYPES = [
     { key: 'meeting', label: 'Reunión', premoji: '🫱🏼‍🫲🏽', prefixes: ['reunión:', 'reunion:', 'meeting:'], aliases: ['🤝', '🫱🏼‍🫲🏽'] },
@@ -2672,9 +2712,10 @@
         activeDay = weekState.days.find((d) => d.day_number === todayDate) || weekState.days[0] || null;
       }
 
-      const attachTaskTime = (tasks) =>
+      const attachTaskMeta = (tasks) =>
         (Array.isArray(tasks) ? tasks : []).map((t) => ({
           ...t,
+          topic_id: t.topic_id || getTopicLinkId(vault.id, 'task', t.title) || null,
           time_spent_minutes: getTaskTimeMinutes(vault.id, t.id)
         }));
 
@@ -2687,7 +2728,7 @@
         is_active: Boolean(activeDay && d.day_number === activeDay.day_number),
         is_today: d.day_number === todayDate,
         task_count: d.tasks.length,
-        tasks: attachTaskTime(d.tasks)
+        tasks: attachTaskMeta(d.tasks)
       }));
 
       const projSet = new Set(['GENERAL']);
@@ -2766,6 +2807,21 @@
           ? calConfig.location_options
           : null;
 
+      const hydratedWeekTasks = attachTaskMeta(weekState.week_tasks);
+      const hydratedAllTasks = [
+        ...daysData.flatMap((d) => d.tasks),
+        ...hydratedWeekTasks
+      ];
+      const hydratedNotes = (weekState.notes || []).map((n) => ({
+        ...n,
+        topic_id: n.topic_id || getTopicLinkId(vault.id, 'note', n.title) || null
+      }));
+      const topicsWithLinked = (weekState.topics || []).map((top) => ({
+        ...top,
+        tasks: hydratedAllTasks.filter((t) => t.topic_id === top.id),
+        notes: hydratedNotes.filter((n) => n.topic_id === top.id)
+      }));
+
       return {
         vault: {
           name: vault.name,
@@ -2789,9 +2845,9 @@
           : null,
         days: daysData,
         today_tasks: activeDay ? (daysData.find((d) => d.day_number === activeDay.day_number)?.tasks || []) : [],
-        week_tasks: attachTaskTime(weekState.week_tasks),
-        notes: weekState.notes,
-        topics: weekState.topics,
+        week_tasks: hydratedWeekTasks,
+        notes: hydratedNotes,
+        topics: topicsWithLinked,
         definitions: weekState.definitions,
         people: peopleData,
         task_types: taskTypes.map((t) => ({
@@ -3065,8 +3121,18 @@
         0
       );
 
-      const topics = (weekState.topics || []).filter((top) => normProj(top.project_id) === projectId);
-      const notes = (weekState.notes || []).filter((n) => normProj(n.project_id) === projectId);
+      const topics = (weekState.topics || [])
+        .filter((top) => normProj(top.project_id) === projectId)
+        .map((top) => ({
+          ...top,
+          tasks: allProjTasks.filter((t) => (t.topic_id || getTopicLinkId(vault.id, 'task', t.title)) === top.id),
+          notes: (weekState.notes || [])
+            .map((n) => ({ ...n, topic_id: n.topic_id || getTopicLinkId(vault.id, 'note', n.title) || null }))
+            .filter((n) => n.topic_id === top.id)
+        }));
+      const notes = (weekState.notes || [])
+        .filter((n) => normProj(n.project_id) === projectId)
+        .map((n) => ({ ...n, topic_id: n.topic_id || getTopicLinkId(vault.id, 'note', n.title) || null }));
       const ideas = (allIdeas || []).filter((idea) => normProj(idea.project_id) === projectId);
       const definitions = collectProjectDefinitions(
         weekState.definitions || [],
@@ -3224,8 +3290,12 @@
           task_type: finalTaskType,
           premoji: finalPremoji,
           project_id: bodyObj.project_id || project_id || null,
+          topic_id: bodyObj.topic_id || null,
           description: (bodyObj.description || '').trim() || null
         });
+        if (newTask.topic_id) {
+          setTopicLinkId(vault.id, 'task', newTask.title, newTask.topic_id);
+        }
 
         const rawTarget = String(bodyObj.target || '');
         if (rawTarget === 'week') {
@@ -3338,6 +3408,10 @@
             if (found.day) sortTasksPendingFirst(found.day.tasks);
           }
           if (bodyObj.description !== undefined) found.task.description = (bodyObj.description || '').trim() || null;
+          if (bodyObj.topic_id !== undefined) {
+            found.task.topic_id = bodyObj.topic_id || null;
+            setTopicLinkId(vault.id, 'task', found.task.title, found.task.topic_id);
+          }
 
           const target = bodyObj.target;
           if (target !== undefined || bodyObj.day_number !== undefined) {
@@ -3439,8 +3513,12 @@
           id: `NOTE-GH-${Date.now().toString().slice(-4)}`,
           title: clean_title,
           project_id: bodyObj.project_id || project_id || null,
+          topic_id: bodyObj.topic_id || null,
           content: bullets
         };
+        if (newNote.topic_id) {
+          setTopicLinkId(vault.id, 'note', newNote.title, newNote.topic_id);
+        }
         weekState.notes.push(newNote);
         await this.saveWeekState(vault, weekState, `feat(note): add "${clean_title}"`);
         await this.autoRegisterPeopleInText(vault, clean_title, ...bullets);

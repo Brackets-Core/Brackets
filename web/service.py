@@ -279,21 +279,42 @@ class BracketsWebService(
                     "id": note.id,
                     "title": note.title or "Sin título",
                     "project_id": note.project_id,
+                    "topic_id": note.topic_id,
                     "content": note.content
                 })
 
-        # Serializar topics de la semana
+        # Serializar topics de la semana con sus tareas y notas asociadas
+        status_rank = {"pending": 0, "done": 1, "cancelled": 2}
         topics_data = []
         if hasattr(week, "topic_ids") and week.topic_ids:
             for top_id in week.topic_ids:
                 top = mgr.topics.get(top_id)
                 if top:
+                    linked_tasks = sorted(
+                        (t for t in mgr.tasks.values() if t.topic_id == top.id),
+                        key=lambda t: (status_rank.get((t.status or "pending").lower(), 9), t.id),
+                    )
+                    linked_notes = sorted(
+                        (n for n in mgr.notes.values() if n.topic_id == top.id),
+                        key=lambda n: n.id,
+                    )
                     topics_data.append({
                         "id": top.id,
                         "title": top.title,
                         "project_id": top.project_id,
                         "status": top.status,
-                        "created_at": top.created_at
+                        "created_at": top.created_at,
+                        "tasks": [self._serialize_task(t) for t in linked_tasks],
+                        "notes": [
+                            {
+                                "id": n.id,
+                                "title": n.title or "Sin título",
+                                "project_id": n.project_id,
+                                "topic_id": n.topic_id,
+                                "content": n.content,
+                            }
+                            for n in linked_notes
+                        ],
                     })
 
         # Serializar definiciones de la semana
@@ -1284,11 +1305,18 @@ class BracketsWebService(
         year: Optional[int] = None,
         week_number: Optional[int] = None
     ) -> Dict[str, Any]:
-        """Reordena los elementos (tareas de hoy, tareas de la semana, notas, topics o definiciones)
+        """Reordena los elementos (tareas de hoy, tareas de la semana, notas, topics, definiciones o proyectos)
         en la semana activa o especificada, guardando en YAML y actualizando el Markdown.
         """
         vault_path = self.resolve_vault_path(vault_identifier)
         mgr = self.get_entity_manager(vault_path)
+        if reorder_type == "projects":
+            reordered = mgr.reorder_projects(ids or [])
+            return {
+                "success": True,
+                "type": "projects",
+                "ids": [p.id for p in reordered],
+            }
         week = self._get_or_create_week(vault_path, mgr, year=year, week_number=week_number)
         self._sync_week_from_markdown_if_exists(vault_path, week, mgr)
 
