@@ -377,15 +377,15 @@ function syncSnowEffect(enabled) {
     });
   }
 
-  const count = window.innerWidth < 640 ? 28 : 44;
+  const count = window.innerWidth < 640 ? 20 : 32;
   const flakes = Array.from({ length: count }, () => ({
     x: Math.random() * canvas.width,
     y: Math.random() * canvas.height,
-    r: 1.2 + Math.random() * 2.4,
-    speedY: 0.35 + Math.random() * 0.75,
+    r: 0.9 + Math.random() * 1.7,
+    speedY: 0.25 + Math.random() * 0.50,
     drift: Math.random() * Math.PI * 2,
-    driftSpeed: 0.008 + Math.random() * 0.015,
-    alpha: 0.28 + Math.random() * 0.45
+    driftSpeed: 0.007 + Math.random() * 0.012,
+    alpha: 0.14 + Math.random() * 0.26
   }));
 
   const tick = () => {
