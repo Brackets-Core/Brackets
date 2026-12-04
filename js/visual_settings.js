@@ -12,6 +12,7 @@ const DEFAULT_VISUAL_SETTINGS = {
   sectionTitlePadY: 4,
   itemTitleSize: 14,
   tintIntensity: 7,
+  festiveMode: true,
   sectionColors: {
     'today-tasks': '#3b82f6',
     'week-topics': '#8b5cf6',
@@ -45,6 +46,7 @@ function loadVisualSettings() {
       sectionTitlePadY: Number.isFinite(parsed.sectionTitlePadY) ? parsed.sectionTitlePadY : DEFAULT_VISUAL_SETTINGS.sectionTitlePadY,
       itemTitleSize: Number.isFinite(parsed.itemTitleSize) ? parsed.itemTitleSize : DEFAULT_VISUAL_SETTINGS.itemTitleSize,
       tintIntensity: Number.isFinite(parsed.tintIntensity) ? parsed.tintIntensity : DEFAULT_VISUAL_SETTINGS.tintIntensity,
+      festiveMode: typeof parsed.festiveMode === 'boolean' ? parsed.festiveMode : DEFAULT_VISUAL_SETTINGS.festiveMode,
       sectionColors: Object.assign({}, DEFAULT_VISUAL_SETTINGS.sectionColors, parsed.sectionColors || {})
     };
   } catch (err) {
@@ -85,6 +87,14 @@ function applyVisualSettings(settings) {
       root.setProperty(`--sec-${secId}-border`, hexToRgba(hex, borderAlpha));
     }
   });
+
+  const festive = settings.festiveMode !== false;
+  if (document.body) {
+    document.body.classList.toggle('festive-mode', festive);
+  }
+  if (typeof syncSnowEffect === 'function') {
+    syncSnowEffect(festive);
+  }
 }
 
 function openVisualSettingsModal() {
@@ -114,6 +124,7 @@ function openVisualSettingsModal() {
   }).join('');
 
   const soundOn = isSoundEnabled();
+  const festiveOn = current.festiveMode !== false;
 
   openModal('⚙️ Ajustes de Brackets', `
     <div class="vs-shell">
@@ -210,6 +221,16 @@ function openVisualSettingsModal() {
               ${soundOn ? 'Activado' : 'Silenciado'}
             </button>
           </div>
+
+          <div class="vs-setting-row">
+            <div class="vs-setting-info">
+              <div class="vs-setting-name">❄️ Modo Navidad</div>
+              <div class="vs-setting-desc">Nieve suave en el fondo y gorro de Santa en el logo</div>
+            </div>
+            <button id="vsFestiveToggle" type="button" class="vs-toggle-btn ${festiveOn ? 'active' : ''}">
+              ${festiveOn ? 'Activado' : 'Desactivado'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -278,6 +299,17 @@ function openVisualSettingsModal() {
     });
   }
 
+  const vsFestiveBtn = document.getElementById('vsFestiveToggle');
+  if (vsFestiveBtn) {
+    vsFestiveBtn.addEventListener('click', () => {
+      current.festiveMode = !(current.festiveMode !== false);
+      vsFestiveBtn.classList.toggle('active', current.festiveMode);
+      vsFestiveBtn.textContent = current.festiveMode ? 'Activado' : 'Desactivado';
+      applyVisualSettings(current);
+      saveVisualSettings(current);
+    });
+  }
+
   document.getElementById('btnVsReset').addEventListener('click', () => {
     current = JSON.parse(JSON.stringify(DEFAULT_VISUAL_SETTINGS));
     sGap.value = current.sectionGap;
@@ -295,6 +327,102 @@ function openVisualSettingsModal() {
   });
 
   document.getElementById('btnVsClose').addEventListener('click', closeModal);
+}
+
+// ---------------------------------------------------------------------------
+// Efecto Nieve Ligero (Canvas 2D, pausa en segundo plano)
+// ---------------------------------------------------------------------------
+let _snowAnimId = null;
+let _snowResizeBound = false;
+
+function syncSnowEffect(enabled) {
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const existing = document.getElementById('bracketsSnowCanvas');
+
+  if (!enabled || reducedMotion) {
+    if (_snowAnimId) {
+      cancelAnimationFrame(_snowAnimId);
+      _snowAnimId = null;
+    }
+    if (existing) existing.remove();
+    return;
+  }
+
+  if (existing && _snowAnimId) return;
+
+  const canvas = existing || document.createElement('canvas');
+  canvas.id = 'bracketsSnowCanvas';
+  canvas.className = 'brackets-snow-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  if (!existing && document.body) {
+    document.body.insertBefore(canvas, document.body.firstChild);
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const resizeCanvas = () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  };
+  resizeCanvas();
+  if (!_snowResizeBound) {
+    _snowResizeBound = true;
+    window.addEventListener('resize', () => {
+      const c = document.getElementById('bracketsSnowCanvas');
+      if (c) {
+        c.width = window.innerWidth;
+        c.height = window.innerHeight;
+      }
+    });
+  }
+
+  const count = window.innerWidth < 640 ? 28 : 44;
+  const flakes = Array.from({ length: count }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: 1.2 + Math.random() * 2.4,
+    speedY: 0.35 + Math.random() * 0.75,
+    drift: Math.random() * Math.PI * 2,
+    driftSpeed: 0.008 + Math.random() * 0.015,
+    alpha: 0.28 + Math.random() * 0.45
+  }));
+
+  const tick = () => {
+    if (!document.getElementById('bracketsSnowCanvas')) {
+      _snowAnimId = null;
+      return;
+    }
+    if (!document.hidden) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light' ||
+        (document.body && document.body.classList.contains('light-mode'));
+
+      for (let i = 0; i < flakes.length; i++) {
+        const f = flakes[i];
+        f.y += f.speedY;
+        f.drift += f.driftSpeed;
+        f.x += Math.sin(f.drift) * 0.35;
+
+        if (f.y > canvas.height + 6) {
+          f.y = -6;
+          f.x = Math.random() * canvas.width;
+        }
+        if (f.x > canvas.width + 6) f.x = -6;
+        else if (f.x < -6) f.x = canvas.width + 6;
+
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = isLight
+          ? `rgba(100, 116, 139, ${(f.alpha * 0.42).toFixed(2)})`
+          : `rgba(255, 255, 255, ${f.alpha.toFixed(2)})`;
+        ctx.fill();
+      }
+    }
+    _snowAnimId = requestAnimationFrame(tick);
+  };
+
+  _snowAnimId = requestAnimationFrame(tick);
 }
 
 // ---------------------------------------------------------------------------
