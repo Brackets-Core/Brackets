@@ -1,6 +1,6 @@
 // Service Worker de Brackets Web Hub
 // Cachea la carcasa (App Shell) para apertura instantánea en 0 ms.
-const CACHE_NAME = 'brackets-shell-v2.6.3';
+const CACHE_NAME = 'brackets-shell-v2.6.4';
 const SHELL_ASSETS = [
   './',
   './index.html',

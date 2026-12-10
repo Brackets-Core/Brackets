@@ -4467,3 +4467,36 @@ body.light-mode.festive-mode::after {
     flex: 1;
   }
 }
+
+/* Discreet inline spinner for form buttons & quick-add actions */
+@keyframes brackets-inline-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.brackets-inline-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.8px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: brackets-inline-spin 0.65s linear infinite;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+button.is-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  opacity: 0.85;
+  cursor: progress;
+}
+
+.is-busy-input {
+  opacity: 0.7;
+  cursor: progress;
+}
