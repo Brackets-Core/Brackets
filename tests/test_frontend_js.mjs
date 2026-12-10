@@ -514,3 +514,59 @@ test('createSubtasksEditor: attaches autocomplete to initial and dynamically add
   btnAdd.listeners.click({ stopPropagation() {} });
   assert.equal(attachedInputs.length, 2);
 });
+
+test('setButtonBusy: swaps icon/label with inline spinner, locks input, and restores cleanly', () => {
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      toggle: (c, force) => (force ? set.add(c) : set.delete(c)),
+      contains: (c) => set.has(c)
+    };
+  };
+  const makeBtn = (text) => ({
+    innerHTML: text,
+    textContent: text,
+    disabled: false,
+    dataset: {},
+    attrs: {},
+    classList: makeClassList(),
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; }
+  });
+  const inputEl = { disabled: false, classList: makeClassList() };
+
+  const sandbox = {};
+  const fnSource = extractFunctionSource(taskUtilsSource, 'setButtonBusy');
+  vm.runInNewContext(`${fnSource}\nthis.setButtonBusy = setButtonBusy;`, sandbox);
+
+  // 1. Short "+" button replaces content with spinner only and locks input
+  const plusBtn = makeBtn('+');
+  sandbox.setButtonBusy(plusBtn, true, { inputEl });
+  assert.equal(plusBtn.disabled, true);
+  assert.equal(inputEl.disabled, true);
+  assert.equal(plusBtn.classList.contains('is-busy'), true);
+  assert.equal(inputEl.classList.contains('is-busy-input'), true);
+  assert.equal(plusBtn.attrs['aria-busy'], 'true');
+  assert.ok(plusBtn.innerHTML.includes('brackets-inline-spinner'));
+  assert.ok(!plusBtn.innerHTML.includes('+'));
+
+  sandbox.setButtonBusy(plusBtn, false, { inputEl });
+  assert.equal(plusBtn.disabled, false);
+  assert.equal(inputEl.disabled, false);
+  assert.equal(plusBtn.classList.contains('is-busy'), false);
+  assert.equal(plusBtn.innerHTML, '+');
+  assert.equal(plusBtn.attrs['aria-busy'], undefined);
+
+  // 2. Labeled button keeps its label alongside the spinner and restores original HTML
+  const saveBtn = makeBtn('Guardar ✓');
+  sandbox.setButtonBusy(saveBtn, true);
+  assert.equal(saveBtn.disabled, true);
+  assert.ok(saveBtn.innerHTML.includes('brackets-inline-spinner'));
+  assert.ok(saveBtn.innerHTML.includes('Guardar ✓'));
+
+  sandbox.setButtonBusy(saveBtn, false);
+  assert.equal(saveBtn.disabled, false);
+  assert.equal(saveBtn.innerHTML, 'Guardar ✓');
+});

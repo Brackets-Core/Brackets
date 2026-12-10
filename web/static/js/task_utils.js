@@ -273,7 +273,7 @@ function createInlineDefCreator(containerEl, titleInput) {
       }
     }
 
-    saveBtn.disabled = true;
+    setButtonBusy(saveBtn, true);
     try {
       const res = await fetch('/api/definitions', {
         method: 'POST',
@@ -310,7 +310,7 @@ function createInlineDefCreator(containerEl, titleInput) {
       showToast('Error al crear la definición', 'error');
       return null;
     } finally {
-      saveBtn.disabled = false;
+      setButtonBusy(saveBtn, false);
     }
   };
 
@@ -332,4 +332,49 @@ function createInlineDefCreator(containerEl, titleInput) {
   return {
     ensurePendingDefinition: () => createAndLinkDef(true)
   };
+}
+
+/**
+ * Muestra u oculta un spinner discreto dentro de un botón de envío / acción rápida
+ * mientras una operación asíncrona está en curso, y opcionalmente bloquea un input asociado.
+ */
+function setButtonBusy(btn, busy, options = {}) {
+  const opts = typeof options === 'string' ? { label: options } : (options || {});
+  const inputEl = opts.inputEl || null;
+
+  if (inputEl) {
+    inputEl.disabled = Boolean(busy);
+    if (inputEl.classList) inputEl.classList.toggle('is-busy-input', Boolean(busy));
+  }
+  if (!btn) return;
+
+  const esc = typeof escapeHtml === 'function'
+    ? escapeHtml
+    : (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  if (busy) {
+    if (btn.dataset && btn.dataset.origHtml === undefined) {
+      btn.dataset.origHtml = btn.innerHTML;
+    }
+    btn.disabled = true;
+    if (btn.classList) btn.classList.add('is-busy');
+    if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-busy', 'true');
+    const spinner = '<span class="brackets-inline-spinner" aria-hidden="true"></span>';
+    if (opts.label === '') {
+      btn.innerHTML = spinner;
+    } else if (typeof opts.label === 'string') {
+      btn.innerHTML = `${spinner}<span>${esc(opts.label)}</span>`;
+    } else {
+      const txt = (btn.textContent || '').trim();
+      btn.innerHTML = txt.length <= 2 ? spinner : `${spinner}<span>${esc(txt)}</span>`;
+    }
+  } else {
+    btn.disabled = false;
+    if (btn.classList) btn.classList.remove('is-busy');
+    if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-busy');
+    if (btn.dataset && btn.dataset.origHtml !== undefined) {
+      btn.innerHTML = btn.dataset.origHtml;
+      delete btn.dataset.origHtml;
+    }
+  }
 }

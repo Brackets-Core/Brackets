@@ -153,7 +153,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.6.3';
+const APP_PWA_VERSION = 'v2.6.4';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -1887,8 +1887,8 @@ function renderDefinitionsList(definitions) {
 
       async function saveDef() {
         const newCode = inputCode.value.trim();
-        if (!newCode) return;
-        btnSave.disabled = true;
+        if (!newCode || btnSave.disabled) return;
+        setButtonBusy(btnSave, true);
         try {
           const res = await fetch(`/api/definitions/${encodeURIComponent(def.id)}`, {
             method: 'PATCH',
@@ -1907,7 +1907,7 @@ function renderDefinitionsList(definitions) {
         } catch (err) {
           console.error('Error guardando definición:', err);
         } finally {
-          btnSave.disabled = false;
+          setButtonBusy(btnSave, false);
         }
       }
 
@@ -2186,12 +2186,13 @@ function openTaskViewModal(task, reorderType = null, dayNumber = null) {
     const inputNewSub = document.getElementById('detailNewSubtaskInput');
     const btnAddSub = document.getElementById('btnDetailAddSubtask');
     const addSubtask = async () => {
+      if (btnAddSub?.disabled) return;
       const txt = (inputNewSub?.value || '').trim();
       if (!txt) {
         if (inputNewSub) inputNewSub.focus();
         return;
       }
-      if (btnAddSub) btnAddSub.disabled = true;
+      setButtonBusy(btnAddSub, true, { inputEl: inputNewSub });
       const newLine = `[ ] ${txt.replace(/^\[[ xX]\]\s*/, '')}`;
       const newDesc = task.description && task.description.trim()
         ? `${task.description.trimEnd()}\n${newLine}`
@@ -2203,7 +2204,7 @@ function openTaskViewModal(task, reorderType = null, dayNumber = null) {
         console.error('Error al añadir subtarea:', err);
         showToast('Error al añadir la subtarea', 'error');
       } finally {
-        if (btnAddSub) btnAddSub.disabled = false;
+        setButtonBusy(btnAddSub, false, { inputEl: inputNewSub });
       }
     };
     if (btnAddSub) btnAddSub.addEventListener('click', addSubtask);
@@ -2313,7 +2314,8 @@ function openTaskEditModal(task, reorderType = null, dayNumber = null) {
       checkAndPlayTaskCompletion(task.id, selectTarget.value === 'week' ? 'week_tasks' : 'today_tasks');
     }
     const assoc = parseAssociationValue(selectAssoc.value);
-    btnSave.disabled = true;
+    if (btnSave.disabled) return;
+    setButtonBusy(btnSave, true);
     try {
       const res = await fetch(`/api/tasks/${task.id}`, {
         method: 'PATCH',
@@ -2339,7 +2341,7 @@ function openTaskEditModal(task, reorderType = null, dayNumber = null) {
     } catch (err) {
       console.error('Error guardando tarea:', err);
     } finally {
-      btnSave.disabled = false;
+      setButtonBusy(btnSave, false);
     }
   }
 
@@ -2446,9 +2448,10 @@ function openNoteEditModal(note) {
   setTimeout(() => inputTitle.focus(), 30);
 
   async function saveNote() {
+    if (btnSave.disabled) return;
     const rawContent = inputContent.value.trim();
     const bullets = rawContent ? rawContent.split('\n').map((l) => l.trim()).filter((l) => l.length > 0) : [];
-    btnSave.disabled = true;
+    setButtonBusy(btnSave, true);
     try {
       const res = await fetch(`/api/notes/${note.id}`, {
         method: 'PATCH',
@@ -2468,7 +2471,7 @@ function openNoteEditModal(note) {
     } catch (err) {
       console.error('Error guardando nota:', err);
     } finally {
-      btnSave.disabled = false;
+      setButtonBusy(btnSave, false);
     }
   }
 
@@ -2687,12 +2690,13 @@ function openTopicViewModal(topic) {
     attachDefinitionAutocomplete(inputNewTopicTask);
   }
   const addTopicTask = async () => {
+    if (btnAddTopicTask?.disabled) return;
     const title = (inputNewTopicTask?.value || '').trim();
     if (!title) {
       if (inputNewTopicTask) inputNewTopicTask.focus();
       return;
     }
-    if (btnAddTopicTask) btnAddTopicTask.disabled = true;
+    setButtonBusy(btnAddTopicTask, true, { inputEl: inputNewTopicTask });
     try {
       const res = await fetch('/api/tasks', {
         method: 'POST',
@@ -2716,7 +2720,7 @@ function openTopicViewModal(topic) {
       console.error('Error creando tarea en topic:', err);
       showToast('Error al crear la tarea en el topic', 'error');
     } finally {
-      if (btnAddTopicTask) btnAddTopicTask.disabled = false;
+      setButtonBusy(btnAddTopicTask, false, { inputEl: inputNewTopicTask });
     }
   };
   if (btnAddTopicTask) btnAddTopicTask.addEventListener('click', addTopicTask);
@@ -2767,8 +2771,8 @@ function openTopicEditModal(topic) {
 
   async function saveTopic() {
     const newTitle = inputTitle.value.trim();
-    if (!newTitle) return;
-    btnSave.disabled = true;
+    if (!newTitle || btnSave.disabled) return;
+    setButtonBusy(btnSave, true);
     try {
       const res = await fetch(`/api/topics/${topic.id}`, {
         method: 'PATCH',
@@ -2791,7 +2795,7 @@ function openTopicEditModal(topic) {
     } catch (err) {
       console.error('Error guardando topic:', err);
     } finally {
-      btnSave.disabled = false;
+      setButtonBusy(btnSave, false);
     }
   }
 
@@ -3688,31 +3692,38 @@ async function openManageRecurringModal() {
       });
     });
 
-    document.getElementById('btnCreateRec').addEventListener('click', async () => {
+    const btnCreateRec = document.getElementById('btnCreateRec');
+    btnCreateRec.addEventListener('click', async () => {
+      if (btnCreateRec.disabled) return;
       const title = document.getElementById('recTitleInput').value.trim();
       if (!title) return;
       const description = document.getElementById('recDescInput')?.value ?? '';
       const rtype = recTypeSelect.value;
       const selectedDays = Array.from(el.modalBody.querySelectorAll('.weekday-pill.active')).map((p) => parseInt(p.dataset.day, 10));
-      const resCreate = await fetch('/api/recurring', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          vault: state.currentVault,
-          title: title,
-          description: description,
-          recurrence_type: rtype,
-          days_of_week: selectedDays,
-          interval_weeks: parseInt(recIntervalInput.value, 10) || 1,
-          day_of_week: selectedDays[0] ?? 4,
-          year: state.activeYear,
-          week: state.activeWeekNumber
-        })
-      });
-      if (resCreate.ok) {
-        await loadHub();
-        openManageRecurringModal();
-        showToast('Tarea recurrente creada e inyectada', 'success');
+      setButtonBusy(btnCreateRec, true, { inputEl: recTitleInput });
+      try {
+        const resCreate = await fetch('/api/recurring', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vault: state.currentVault,
+            title: title,
+            description: description,
+            recurrence_type: rtype,
+            days_of_week: selectedDays,
+            interval_weeks: parseInt(recIntervalInput.value, 10) || 1,
+            day_of_week: selectedDays[0] ?? 4,
+            year: state.activeYear,
+            week: state.activeWeekNumber
+          })
+        });
+        if (resCreate.ok) {
+          await loadHub();
+          openManageRecurringModal();
+          showToast('Tarea recurrente creada e inyectada', 'success');
+        }
+      } finally {
+        setButtonBusy(btnCreateRec, false, { inputEl: recTitleInput });
       }
     });
 
@@ -3781,13 +3792,14 @@ function openEditRecurringTemplateModal(rec) {
 
   const btnSave = document.getElementById('btnSaveEditRec');
   btnSave?.addEventListener('click', async () => {
+    if (btnSave.disabled) return;
     const newTitle = (titleInput?.value || '').trim();
     const newDesc = descInput?.value ?? '';
     if (!newTitle) {
       showToast('El título no puede estar vacío', 'error');
       return;
     }
-    btnSave.disabled = true;
+    setButtonBusy(btnSave, true);
     try {
       const res = await fetch(`/api/recurring/${encodeURIComponent(rec.id)}`, {
         method: 'PATCH',
@@ -3805,7 +3817,7 @@ function openEditRecurringTemplateModal(rec) {
       console.error('Error actualizando plantilla recurrente:', err);
       showToast('No se pudo actualizar la plantilla', 'error');
     } finally {
-      btnSave.disabled = false;
+      setButtonBusy(btnSave, false);
     }
   });
 }
@@ -4051,7 +4063,8 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
     const btnSyncAllProj = document.getElementById('btnSyncAllProjectsMd');
     if (btnSyncAllProj) {
       btnSyncAllProj.addEventListener('click', async () => {
-        btnSyncAllProj.disabled = true;
+        if (btnSyncAllProj.disabled) return;
+        setButtonBusy(btnSyncAllProj, true);
         try {
           const syncRes = await fetch('/api/projects/sync-all', {
             method: 'POST',
@@ -4070,24 +4083,32 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
           console.error('Error sincronizando todos los proyectos:', err);
           showToast('Error al sincronizar los proyectos', 'error');
         } finally {
-          btnSyncAllProj.disabled = false;
+          setButtonBusy(btnSyncAllProj, false);
         }
       });
     }
 
-    document.getElementById('btnCreateProj').addEventListener('click', async () => {
-      const pid = document.getElementById('newProjId').value.trim();
+    const btnCreateProj = document.getElementById('btnCreateProj');
+    btnCreateProj.addEventListener('click', async () => {
+      if (btnCreateProj.disabled) return;
+      const pidInput = document.getElementById('newProjId');
+      const pid = pidInput.value.trim();
       const pname = document.getElementById('newProjName').value.trim();
       if (!pid) return;
-      const r = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vault: state.currentVault, id: pid, name: pname || pid })
-      });
-      if (r.ok) {
-        showToast(`Proyecto ${pid.toUpperCase()} registrado`, 'success');
-        openProjectsOverviewModal(activeFilter);
-        loadHub();
+      setButtonBusy(btnCreateProj, true, { inputEl: pidInput });
+      try {
+        const r = await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vault: state.currentVault, id: pid, name: pname || pid })
+        });
+        if (r.ok) {
+          showToast(`Proyecto ${pid.toUpperCase()} registrado`, 'success');
+          openProjectsOverviewModal(activeFilter);
+          loadHub();
+        }
+      } finally {
+        setButtonBusy(btnCreateProj, false, { inputEl: pidInput });
       }
     });
   } catch (err) {
@@ -4145,7 +4166,8 @@ function openProjectRenameModal(project, onSuccess = null) {
         idInput?.focus();
         return;
       }
-      btnSave.disabled = true;
+      if (btnSave.disabled) return;
+      setButtonBusy(btnSave, true);
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(oldId)}`, {
           method: 'PATCH',
@@ -4177,7 +4199,7 @@ function openProjectRenameModal(project, onSuccess = null) {
         console.error('Error renombrando proyecto:', err);
         showToast(err.message || 'No se pudo renombrar el proyecto', 'error');
       } finally {
-        btnSave.disabled = false;
+        setButtonBusy(btnSave, false);
       }
     });
   }
@@ -4221,6 +4243,8 @@ async function openBacklogManagerModal() {
     `;
 
     const submitBacklogTask = async () => {
+      const btn = document.getElementById('btnAddBacklogTask');
+      if (btn?.disabled) return;
       const titleInput = document.getElementById('backlogNewTitle');
       const title = titleInput.value.trim();
       if (!title) {
@@ -4228,8 +4252,7 @@ async function openBacklogManagerModal() {
         return;
       }
       const projectId = document.getElementById('backlogNewProject').value || null;
-      const btn = document.getElementById('btnAddBacklogTask');
-      if (btn) btn.disabled = true;
+      setButtonBusy(btn, true, { inputEl: titleInput });
       try {
         const r = await fetch('/api/backlog', {
           method: 'POST',
@@ -4241,7 +4264,7 @@ async function openBacklogManagerModal() {
           openBacklogManagerModal();
         }
       } finally {
-        if (btn) btn.disabled = false;
+        setButtonBusy(btn, false, { inputEl: titleInput });
       }
     };
 
@@ -4330,17 +4353,25 @@ async function openIdeasManagerModal() {
       <div class="modal-list">${rowsHtml || '<div class="empty-state">No hay ideas registradas todavía.</div>'}</div>
     `;
 
-    document.getElementById('btnAddIdea').addEventListener('click', async () => {
-      const title = document.getElementById('ideaNewTitle').value.trim();
+    const btnAddIdea = document.getElementById('btnAddIdea');
+    btnAddIdea.addEventListener('click', async () => {
+      if (btnAddIdea.disabled) return;
+      const ideaInput = document.getElementById('ideaNewTitle');
+      const title = ideaInput.value.trim();
       if (!title) return;
-      const r = await fetch('/api/ideas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vault: state.currentVault, title })
-      });
-      if (r.ok) {
-        showToast('Idea guardada y sincronizada en Markdown', 'success');
-        openIdeasManagerModal();
+      setButtonBusy(btnAddIdea, true, { inputEl: ideaInput });
+      try {
+        const r = await fetch('/api/ideas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vault: state.currentVault, title })
+        });
+        if (r.ok) {
+          showToast('Idea guardada y sincronizada en Markdown', 'success');
+          openIdeasManagerModal();
+        }
+      } finally {
+        setButtonBusy(btnAddIdea, false, { inputEl: ideaInput });
       }
     });
 
@@ -4608,7 +4639,8 @@ async function openWorkCalendarModal() {
     const btnSavePattern = document.getElementById('btnSaveWorkPattern');
     if (btnSavePattern) {
       btnSavePattern.addEventListener('click', async () => {
-        btnSavePattern.disabled = true;
+        if (btnSavePattern.disabled) return;
+        setButtonBusy(btnSavePattern, true);
         try {
           const r = await fetch('/api/calendar/pattern', {
             method: 'POST',
@@ -4628,39 +4660,53 @@ async function openWorkCalendarModal() {
         } catch (err) {
           showToast('Error guardando patrón', 'error');
         } finally {
-          btnSavePattern.disabled = false;
+          setButtonBusy(btnSavePattern, false);
         }
       });
     }
 
-    document.getElementById('btnAddHol').addEventListener('click', async () => {
+    const btnAddHol = document.getElementById('btnAddHol');
+    btnAddHol.addEventListener('click', async () => {
+      if (btnAddHol.disabled) return;
       const d = document.getElementById('calHolDate').value;
       const n = document.getElementById('calHolName').value.trim();
       if (!d) return;
-      const r = await fetch('/api/calendar/holidays', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vault: state.currentVault, date: d, name: n || 'Festivo' })
-      });
-      if (r.ok) {
-        openWorkCalendarModal();
-        showToast('Festivo añadido al calendario', 'success');
+      setButtonBusy(btnAddHol, true);
+      try {
+        const r = await fetch('/api/calendar/holidays', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vault: state.currentVault, date: d, name: n || 'Festivo' })
+        });
+        if (r.ok) {
+          openWorkCalendarModal();
+          showToast('Festivo añadido al calendario', 'success');
+        }
+      } finally {
+        setButtonBusy(btnAddHol, false);
       }
     });
 
-    document.getElementById('btnAddVac').addEventListener('click', async () => {
+    const btnAddVac = document.getElementById('btnAddVac');
+    btnAddVac.addEventListener('click', async () => {
+      if (btnAddVac.disabled) return;
       const s = document.getElementById('calVacStart').value;
       const e = document.getElementById('calVacEnd').value;
       const n = document.getElementById('calVacName').value.trim();
       if (!s || !e) return;
-      const r = await fetch('/api/calendar/vacations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vault: state.currentVault, start: s, end: e, name: n || 'Vacaciones' })
-      });
-      if (r.ok) {
-        openWorkCalendarModal();
-        showToast('Vacaciones registradas', 'success');
+      setButtonBusy(btnAddVac, true);
+      try {
+        const r = await fetch('/api/calendar/vacations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vault: state.currentVault, start: s, end: e, name: n || 'Vacaciones' })
+        });
+        if (r.ok) {
+          openWorkCalendarModal();
+          showToast('Vacaciones registradas', 'success');
+        }
+      } finally {
+        setButtonBusy(btnAddVac, false);
       }
     });
 
@@ -5622,6 +5668,7 @@ async function openFabQuickCreateModal(actionType) {
     setTimeout(() => titleInput.focus(), 30);
 
     async function submitFabTask() {
+      if (btnSave.disabled) return;
       await fabInlineDefCreator.ensurePendingDefinition();
       const title = titleInput.value.trim();
       if (!title) {
@@ -5629,7 +5676,7 @@ async function openFabQuickCreateModal(actionType) {
         return;
       }
       const assoc = parseAssociationValue(assocSelect.value);
-      btnSave.disabled = true;
+      setButtonBusy(btnSave, true);
       try {
         const res = await fetch('/api/tasks', {
           method: 'POST',
@@ -5656,7 +5703,7 @@ async function openFabQuickCreateModal(actionType) {
       } catch (err) {
         showToast('Error al crear la tarea', 'error');
       } finally {
-        btnSave.disabled = false;
+        setButtonBusy(btnSave, false);
       }
     }
 
@@ -5706,12 +5753,13 @@ async function openFabQuickCreateModal(actionType) {
     setTimeout(() => titleInput.focus(), 30);
 
     async function submitFabTopic() {
+      if (btnSave.disabled) return;
       const title = titleInput.value.trim();
       if (!title) {
         titleInput.focus();
         return;
       }
-      btnSave.disabled = true;
+      setButtonBusy(btnSave, true);
       try {
         const res = await fetch('/api/topics', {
           method: 'POST',
@@ -5732,7 +5780,7 @@ async function openFabQuickCreateModal(actionType) {
       } catch (err) {
         showToast('Error al crear el topic', 'error');
       } finally {
-        btnSave.disabled = false;
+        setButtonBusy(btnSave, false);
       }
     }
 
@@ -5788,7 +5836,8 @@ async function openFabQuickCreateModal(actionType) {
         return;
       }
       const assoc = parseAssociationValue(assocSelect.value);
-      btnSave.disabled = true;
+      if (btnSave.disabled) return;
+      setButtonBusy(btnSave, true);
       try {
         const res = await fetch('/api/notes', {
           method: 'POST',
@@ -5811,7 +5860,7 @@ async function openFabQuickCreateModal(actionType) {
       } catch (err) {
         showToast('Error al crear la nota', 'error');
       } finally {
-        btnSave.disabled = false;
+        setButtonBusy(btnSave, false);
       }
     }
 
@@ -5908,7 +5957,8 @@ async function openFabQuickCreateModal(actionType) {
         code = `[${code}]`;
       }
 
-      btnSave.disabled = true;
+      if (btnSave.disabled) return;
+      setButtonBusy(btnSave, true);
       try {
         const res = await fetch('/api/definitions', {
           method: 'POST',
@@ -5929,7 +5979,7 @@ async function openFabQuickCreateModal(actionType) {
       } catch (err) {
         showToast('Error al guardar definición', 'error');
       } finally {
-        btnSave.disabled = false;
+        setButtonBusy(btnSave, false);
       }
     }
 
