@@ -329,13 +329,48 @@ class EntityManager:
     # Métodos de Negocio: Proyectos
     # -------------------------------------------------------------------------
     def list_projects(self, status: Optional[str] = None) -> List[Project]:
-        """Devuelve la lista de proyectos registrados ordenados por estado (activos primero) e ID."""
+        """Devuelve la lista de proyectos registrados ordenados por estado (activos primero) y orden personalizado (o ID)."""
         order = {"active": 0, "inactive": 1, "resolved": 2}
+        index_map = {pid: idx for idx, pid in enumerate(self.projects.keys())}
+        has_custom_order = any(getattr(p, "order", None) is not None for p in self.projects.values())
         projects = list(self.projects.values())
         if status:
             norm_filter = self.normalize_project_status(status)
             projects = [p for p in projects if self.normalize_project_status(p.status) == norm_filter]
+        if has_custom_order:
+            return sorted(
+                projects,
+                key=lambda p: (
+                    order.get(self.normalize_project_status(p.status), 9),
+                    p.order if p.order is not None else 999999,
+                    index_map.get(p.id, 999999),
+                ),
+            )
         return sorted(projects, key=lambda p: (order.get(self.normalize_project_status(p.status), 9), p.id))
+
+    def reorder_projects(self, ordered_ids: List[str]) -> List[Project]:
+        """Reordena los proyectos en memoria y persiste el nuevo orden en projects.yaml."""
+        normalized_order: List[str] = []
+        seen = set()
+        for raw_id in (ordered_ids or []):
+            pid = self.normalize_project_id(raw_id)
+            if pid and pid in self.projects and pid not in seen:
+                normalized_order.append(pid)
+                seen.add(pid)
+
+        reordered: Dict[str, Project] = {}
+        for pid in normalized_order:
+            reordered[pid] = self.projects[pid]
+        for pid, proj in self.projects.items():
+            if pid not in reordered:
+                reordered[pid] = proj
+
+        for idx, proj in enumerate(reordered.values()):
+            proj.order = idx
+
+        self.projects = reordered
+        self.save_projects()
+        return self.list_projects()
 
     def update_project_status(self, project_id: str, status: str) -> Optional[Project]:
         """Actualiza el estado de un proyecto ('active', 'inactive', 'resolved')."""
@@ -346,6 +381,100 @@ class EntityManager:
         proj.status = self.normalize_project_status(status)
         self.save_projects()
         return proj
+
+    def rename_project(
+        self,
+        old_project_id: str,
+        new_project_id: Optional[str] = None,
+        new_name: Optional[str] = None,
+        new_description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Renombra un proyecto (ID y/o nombre/descripción) y propaga el nuevo ID en cascada a todas las entidades YAML."""
+        old_pid = self.normalize_project_id(old_project_id)
+        matched_old_key = next(
+            (k for k in self.projects.keys() if self.normalize_project_id(k) == old_pid),
+            None,
+        )
+        if not old_pid or not matched_old_key:
+            raise ValueError(f"Proyecto {old_project_id} no encontrado.")
+
+        target_pid = self.normalize_project_id(new_project_id) if new_project_id is not None else old_pid
+        if not target_pid:
+            raise ValueError("El nuevo ID del proyecto no puede estar vacío ni ser POR_ASIGNAR.")
+        if target_pid != old_pid and any(self.normalize_project_id(k) == target_pid for k in self.projects.keys()):
+            raise ValueError(f"Ya existe un proyecto con el ID '{target_pid}'.")
+
+        proj = self.projects[matched_old_key]
+        if new_name is not None and new_name.strip():
+            proj.name = new_name.strip()
+        if new_description is not None:
+            proj.description = new_description.strip() if new_description.strip() else None
+
+        counts = {
+            "tasks": 0,
+            "notes": 0,
+            "topics": 0,
+            "recurring_tasks": 0,
+            "ideas": 0,
+        }
+
+        if target_pid != old_pid:
+            del self.projects[matched_old_key]
+            proj.id = target_pid
+            self.projects[target_pid] = proj
+
+            old_tag_pattern = re.compile(rf'#\[{re.escape(old_pid)}\]', re.IGNORECASE)
+            new_tag = f"#[{target_pid}]"
+
+            for t in self.tasks.values():
+                if self.normalize_project_id(t.project_id) == old_pid:
+                    t.project_id = target_pid
+                    counts["tasks"] += 1
+                if t.title and old_tag_pattern.search(t.title):
+                    t.title = old_tag_pattern.sub(new_tag, t.title)
+                if t.description and old_tag_pattern.search(t.description):
+                    t.description = old_tag_pattern.sub(new_tag, t.description)
+
+            for n in self.notes.values():
+                if self.normalize_project_id(n.project_id) == old_pid:
+                    n.project_id = target_pid
+                    counts["notes"] += 1
+
+            for tp in self.topics.values():
+                if self.normalize_project_id(tp.project_id) == old_pid:
+                    tp.project_id = target_pid
+                    counts["topics"] += 1
+
+            for rec in self.recurring_tasks.values():
+                if self.normalize_project_id(rec.project_id) == old_pid:
+                    rec.project_id = target_pid
+                    counts["recurring_tasks"] += 1
+
+            for idea in self.ideas.values():
+                if self.normalize_project_id(idea.project_id) == old_pid:
+                    idea.project_id = target_pid
+                    counts["ideas"] += 1
+
+            self.save_all()
+            log4brackets.log(
+                "PROJECT",
+                "renamed",
+                f"{old_pid} -> {target_pid}",
+                id=target_pid,
+                old_id=old_pid,
+                name=proj.name,
+            )
+        else:
+            self.save_projects()
+            log4brackets.log("PROJECT", "updated", proj.name, id=target_pid)
+
+        return {
+            "project": proj,
+            "old_id": old_pid,
+            "new_id": target_pid,
+            "id_changed": target_pid != old_pid,
+            "updated_counts": counts,
+        }
 
     VALID_PROJECT_STATUSES = ("active", "inactive", "resolved")
     _PROJECT_STATUS_ALIASES = {
@@ -570,6 +699,23 @@ class EntityManager:
             return True
         return False
 
+    def update_recurring_task(
+        self,
+        recurring_id: str,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> Optional[RecurringTask]:
+        """Actualiza título y/o descripción/subtareas fijas de una plantilla recurrente."""
+        rec = self.recurring_tasks.get(recurring_id)
+        if not rec:
+            return None
+        if title is not None and title.strip():
+            rec.title = title.strip()
+        if description is not None:
+            rec.description = description.strip() if description.strip() else None
+        self.save_recurring_tasks()
+        return rec
+
     def apply_calendar_to_week(self, week: WeekSchedule, settings: Optional[Any] = None) -> bool:
         """
         Sincroniza las ubicaciones, festivos, vacaciones y cierres configurados en work_calendar.yaml
@@ -760,6 +906,7 @@ class EntityManager:
             return None
         task.time_spent_minutes = (getattr(task, "time_spent_minutes", 0) or 0) + minutes
         self.save_tasks()
+        log4brackets.log_pomodoro(task.id, task.project_id, minutes, note=task.title)
         return task
 
     def sort_day_tasks_pending_first(self, day: DaySchedule) -> None:
@@ -1529,5 +1676,286 @@ class EntityManager:
             self.save_week(week)
 
         return pruned_count
+
+    # ------------------------------------------------------------------
+    # Eliminación segura de entidades estructurales (Semanas y Proyectos)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _find_week_md_file(vault_root: Optional[str], year: int, week_num: int) -> Optional[str]:
+        """Localiza el archivo Markdown [YYYY][MM]WeekXX.md en la raíz del vault."""
+        if not vault_root or not os.path.isdir(vault_root):
+            return None
+        pattern = re.compile(rf"^\[{year}\]\[(\d{{2}})\]Week{week_num:02d}\.md$")
+        for fname in sorted(os.listdir(vault_root)):
+            if pattern.match(fname):
+                return os.path.join(vault_root, fname)
+        return None
+
+    def analyze_week_deletion(
+        self,
+        year: int,
+        week_num: int,
+        vault_root: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Analiza el impacto de eliminar una semana antes de ejecutarla:
+        - Detecta qué archivos (.yaml y .md) existen.
+        - Clasifica tareas, topics y notas en exclusivos de esta semana vs compartidos con otras semanas.
+        """
+        if vault_root is None:
+            vault_root = os.path.dirname(self.base_data_dir)
+
+        week_key = f"{year}-W{week_num:02d}"
+        yaml_path = self._get_week_path(year, week_num)
+        yaml_exists = os.path.exists(yaml_path)
+        md_path = self._find_week_md_file(vault_root, year, week_num)
+        md_exists = bool(md_path and os.path.exists(md_path))
+
+        target_week = self.load_week(year, week_num)
+        target_tasks: Set[str] = set()
+        target_topics: Set[str] = set()
+        target_notes: Set[str] = set()
+        if target_week:
+            target_tasks.update(target_week.week_task_ids)
+            target_tasks.update(target_week.topics_task_ids)
+            for d in target_week.days:
+                target_tasks.update(d.task_ids)
+            target_topics.update(target_week.topic_ids)
+            target_notes.update(target_week.note_ids)
+
+        other_tasks: Set[str] = set()
+        other_topics: Set[str] = set()
+        other_notes: Set[str] = set()
+        target_filename = f"{week_key}.yaml"
+        if os.path.isdir(self.weeks_dir):
+            for fname in os.listdir(self.weeks_dir):
+                if not fname.endswith(".yaml") or fname == target_filename:
+                    continue
+                try:
+                    with open(os.path.join(self.weeks_dir, fname), "r", encoding="utf-8") as f:
+                        data = yaml.safe_load(f) or {}
+                    other_tasks.update(data.get("week_task_ids", []) or [])
+                    other_tasks.update(data.get("topics_task_ids", []) or [])
+                    for d in (data.get("days", []) or []):
+                        other_tasks.update(d.get("task_ids", []) or [])
+                    other_topics.update(data.get("topic_ids", []) or [])
+                    other_notes.update(data.get("note_ids", []) or [])
+                except Exception:
+                    pass
+
+        exclusive_tasks = sorted(tid for tid in target_tasks if tid not in other_tasks and tid in self.tasks)
+        shared_tasks = sorted(tid for tid in target_tasks if tid in other_tasks)
+        exclusive_topics = sorted(tid for tid in target_topics if tid not in other_topics and tid in self.topics)
+        shared_topics = sorted(tid for tid in target_topics if tid in other_topics)
+        exclusive_notes = sorted(nid for nid in target_notes if nid not in other_notes and nid in self.notes)
+        shared_notes = sorted(nid for nid in target_notes if nid in other_notes)
+
+        return {
+            "year": year,
+            "week_number": week_num,
+            "key": week_key,
+            "yaml_exists": yaml_exists,
+            "yaml_file": f"data/weeks/{target_filename}" if yaml_exists else None,
+            "md_exists": md_exists,
+            "md_file": os.path.basename(md_path) if md_exists and md_path else None,
+            "exclusive_task_ids": exclusive_tasks,
+            "shared_task_ids": shared_tasks,
+            "exclusive_topic_ids": exclusive_topics,
+            "shared_topic_ids": shared_topics,
+            "exclusive_note_ids": exclusive_notes,
+            "shared_note_ids": shared_notes,
+            "exclusive_total": len(exclusive_tasks) + len(exclusive_topics) + len(exclusive_notes),
+            "shared_total": len(shared_tasks) + len(shared_topics) + len(shared_notes),
+        }
+
+    def delete_week(
+        self,
+        year: int,
+        week_num: int,
+        delete_exclusive_entities: bool = False,
+        vault_root: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Elimina limpiamente una semana: borra data/weeks/YYYY-WXX.yaml y [YYYY][MM]WeekXX.md.
+        Si `delete_exclusive_entities=True`, elimina también las tareas, topics y notas que
+        solo existían en esta semana sin tocar las compartidas con otras semanas.
+        """
+        if vault_root is None:
+            vault_root = os.path.dirname(self.base_data_dir)
+
+        preview = self.analyze_week_deletion(year, week_num, vault_root=vault_root)
+        if not preview["yaml_exists"] and not preview["md_exists"]:
+            raise ValueError(f"Semana {year}-W{week_num:02d} no encontrada")
+
+        deleted_yaml = False
+        deleted_md = False
+        yaml_path = self._get_week_path(year, week_num)
+        if os.path.exists(yaml_path):
+            os.remove(yaml_path)
+            deleted_yaml = True
+
+        md_path = self._find_week_md_file(vault_root, year, week_num)
+        if md_path and os.path.exists(md_path):
+            os.remove(md_path)
+            deleted_md = True
+
+        week_key = f"{year}-W{week_num:02d}"
+        self.weeks.pop(week_key, None)
+
+        removed_tasks = 0
+        removed_topics = 0
+        removed_notes = 0
+        if delete_exclusive_entities:
+            for tid in preview["exclusive_task_ids"]:
+                if tid in self.tasks:
+                    del self.tasks[tid]
+                    removed_tasks += 1
+            for tid in preview["exclusive_topic_ids"]:
+                if tid in self.topics:
+                    del self.topics[tid]
+                    removed_topics += 1
+            for nid in preview["exclusive_note_ids"]:
+                if nid in self.notes:
+                    del self.notes[nid]
+                    removed_notes += 1
+
+            if removed_tasks > 0:
+                self.save_tasks()
+            if removed_topics > 0:
+                self.save_topics()
+            if removed_notes > 0:
+                self.save_notes()
+
+        return {
+            "success": True,
+            "year": year,
+            "week_number": week_num,
+            "key": week_key,
+            "deleted_yaml": deleted_yaml,
+            "deleted_md": deleted_md,
+            "md_file": preview["md_file"],
+            "removed_tasks": removed_tasks,
+            "removed_topics": removed_topics,
+            "removed_notes": removed_notes,
+            "preserved_shared_total": preview["shared_total"],
+        }
+
+    def analyze_project_deletion(
+        self,
+        project_id: str,
+        vault_root: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Analiza el impacto de eliminar un proyecto (entidades que se reasignarán a POR_ASIGNAR y .md)."""
+        if vault_root is None:
+            vault_root = os.path.dirname(self.base_data_dir)
+
+        pid = self.normalize_project_id(project_id)
+        if not pid:
+            raise ValueError("Identificador de proyecto inválido")
+
+        reserved = pid in {"GENERAL", "POR_ASIGNAR"}
+        exists_in_table = pid in self.projects
+
+        task_count = sum(1 for t in self.tasks.values() if self.normalize_project_id(t.project_id) == pid)
+        topic_count = sum(1 for tp in self.topics.values() if self.normalize_project_id(tp.project_id) == pid)
+        note_count = sum(1 for n in self.notes.values() if self.normalize_project_id(n.project_id) == pid)
+        idea_count = sum(1 for i in self.ideas.values() if self.normalize_project_id(i.project_id) == pid)
+
+        from generators.project_page_renderer import ProjectPageRenderer
+        md_path = ProjectPageRenderer.get_project_page_path(vault_root, pid)
+        md_exists = os.path.exists(md_path)
+
+        return {
+            "project_id": pid,
+            "name": self.projects[pid].name if exists_in_table else pid,
+            "exists": exists_in_table,
+            "reserved": reserved,
+            "md_exists": md_exists,
+            "md_file": os.path.basename(md_path) if md_exists else None,
+            "task_count": task_count,
+            "topic_count": topic_count,
+            "note_count": note_count,
+            "idea_count": idea_count,
+            "reassigned_total": task_count + topic_count + note_count + idea_count,
+        }
+
+    def delete_project(
+        self,
+        project_id: str,
+        vault_root: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Elimina un proyecto de projects.yaml y su página [📋PROJECTS][ID]Main.md,
+        reasignando sus tareas, topics, notas e ideas a POR_ASIGNAR para preservar el historial.
+        """
+        if vault_root is None:
+            vault_root = os.path.dirname(self.base_data_dir)
+
+        preview = self.analyze_project_deletion(project_id, vault_root=vault_root)
+        pid = preview["project_id"]
+        if preview["reserved"]:
+            raise ValueError(f"El proyecto del sistema '{pid}' no se puede eliminar")
+        if not preview["exists"] and not preview["md_exists"] and preview["reassigned_total"] == 0:
+            raise ValueError(f"Proyecto '{pid}' no encontrado")
+
+        reassigned_tasks = 0
+        for t in self.tasks.values():
+            if self.normalize_project_id(t.project_id) == pid:
+                t.project_id = "POR_ASIGNAR"
+                reassigned_tasks += 1
+
+        reassigned_topics = 0
+        for tp in self.topics.values():
+            if self.normalize_project_id(tp.project_id) == pid:
+                tp.project_id = "POR_ASIGNAR"
+                reassigned_topics += 1
+
+        reassigned_notes = 0
+        for n in self.notes.values():
+            if self.normalize_project_id(n.project_id) == pid:
+                n.project_id = "POR_ASIGNAR"
+                reassigned_notes += 1
+
+        reassigned_ideas = 0
+        for i in self.ideas.values():
+            if self.normalize_project_id(i.project_id) == pid:
+                i.project_id = "POR_ASIGNAR"
+                reassigned_ideas += 1
+
+        if reassigned_tasks > 0:
+            self.save_tasks()
+        if reassigned_topics > 0:
+            self.save_topics()
+        if reassigned_notes > 0:
+            self.save_notes()
+        if reassigned_ideas > 0:
+            self.save_ideas()
+
+        removed_from_table = False
+        if pid in self.projects:
+            del self.projects[pid]
+            self.save_projects()
+            removed_from_table = True
+
+        deleted_md = False
+        from generators.project_page_renderer import ProjectPageRenderer
+        md_path = ProjectPageRenderer.get_project_page_path(vault_root, pid)
+        if os.path.exists(md_path):
+            os.remove(md_path)
+            deleted_md = True
+
+        return {
+            "success": True,
+            "project_id": pid,
+            "removed_from_table": removed_from_table,
+            "deleted_md": deleted_md,
+            "md_file": os.path.basename(md_path) if deleted_md else None,
+            "reassigned_tasks": reassigned_tasks,
+            "reassigned_topics": reassigned_topics,
+            "reassigned_notes": reassigned_notes,
+            "reassigned_ideas": reassigned_ideas,
+        }
+
 
 

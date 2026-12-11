@@ -423,3 +423,31 @@ class WeeksServiceMixin:
             "year": week.year,
             "week_number": week.week_number
         }
+
+    def get_week_delete_preview(
+        self,
+        vault_identifier: Optional[str] = None,
+        year: int = 0,
+        week_number: int = 0,
+    ) -> Dict[str, Any]:
+        """Devuelve el impacto de eliminar una semana concreta (.md, .yaml, entidades exclusivas vs compartidas)."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        return mgr.analyze_week_deletion(int(year), int(week_number), vault_root=vault_path)
+
+    def delete_week(
+        self,
+        vault_identifier: Optional[str] = None,
+        year: int = 0,
+        week_number: int = 0,
+        delete_exclusive_entities: bool = False,
+    ) -> Dict[str, Any]:
+        """Elimina una semana completa (.md + .yaml) y opcionalmente sus entidades exclusivas."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        return mgr.delete_week(
+            int(year),
+            int(week_number),
+            delete_exclusive_entities=bool(delete_exclusive_entities),
+            vault_root=vault_path,
+        )

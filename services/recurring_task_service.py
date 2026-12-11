@@ -4,8 +4,9 @@ Servicio de Gestión y Aplicación de Tareas Recurrentes.
 """
 
 from __future__ import annotations
+import re
 from datetime import datetime
-from typing import Dict, TYPE_CHECKING
+from typing import Dict, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from managers.entity_manager import EntityManager
@@ -17,6 +18,16 @@ class RecurringTaskService:
 
     def __init__(self, manager: EntityManager):
         self.manager = manager
+
+    @staticmethod
+    def _clone_template_description(description: Optional[str]) -> Optional[str]:
+        """Clona la descripción de la plantilla reiniciando subtareas [x] a [ ]."""
+        if not description or not str(description).strip():
+            return None
+        lines = []
+        for raw_line in str(description).splitlines():
+            lines.append(re.sub(r'^(\s*)\[[xX]\]', r'\1[ ]', raw_line))
+        return "\n".join(lines).strip() or None
 
     def apply_recurring_tasks(self, week: WeekSchedule) -> int:
         """
@@ -113,6 +124,7 @@ class RecurringTaskService:
                             task.project_id = rec.project_id
                         task.topic_id = rec.topic_id
                         task.recurring_id = rec.id
+                        task.description = self._clone_template_description(rec.description)
                         target_day.task_ids.append(task.id)
                         injected_count += 1
                     else:
@@ -124,7 +136,8 @@ class RecurringTaskService:
                             week_num=week.week_number,
                             day_number=target_day.day_number,
                             recurring_id=rec.id,
-                            task_type=rec.task_type
+                            task_type=rec.task_type,
+                            description=self._clone_template_description(rec.description)
                         )
                         new_task.created_at = target_date
                         existing_rec_tasks.append(new_task)
@@ -173,6 +186,7 @@ class RecurringTaskService:
                             task.project_id = rec.project_id
                         task.topic_id = rec.topic_id
                         task.recurring_id = rec.id
+                        task.description = self._clone_template_description(rec.description)
                         target_day.task_ids.append(task.id)
                         injected_count += 1
                     else:
@@ -184,7 +198,8 @@ class RecurringTaskService:
                             week_num=week.week_number,
                             day_number=target_day.day_number,
                             recurring_id=rec.id,
-                            task_type=rec.task_type
+                            task_type=rec.task_type,
+                            description=self._clone_template_description(rec.description)
                         )
                         new_task.created_at = target_date
                         existing_rec_tasks.append(new_task)
@@ -218,6 +233,7 @@ class RecurringTaskService:
                             task.project_id = rec.project_id
                         task.topic_id = rec.topic_id
                         task.recurring_id = rec.id
+                        task.description = self._clone_template_description(rec.description)
                         week.week_task_ids.append(task.id)
                         injected_count += 1
                     else:
@@ -229,7 +245,8 @@ class RecurringTaskService:
                             year=week.year,
                             week_num=week.week_number,
                             recurring_id=rec.id,
-                            task_type=rec.task_type
+                            task_type=rec.task_type,
+                            description=self._clone_template_description(rec.description)
                         )
                         new_task.created_at = target_date
                         existing_rec_tasks.append(new_task)

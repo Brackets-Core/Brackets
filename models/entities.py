@@ -15,14 +15,17 @@ class Project:
     name: str  # ej: "Project Alpha"
     description: Optional[str] = None
     status: str = "active"  # "active", "completed", "archived"
+    order: Optional[int] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> Project:
+        raw_order = data.get("order")
         return cls(
             id=data.get("id", ""),
             name=data.get("name", data.get("id", "")),
             description=data.get("description"),
-            status=data.get("status", "active")
+            status=data.get("status", "active"),
+            order=int(raw_order) if raw_order is not None else None,
         )
 
     def to_dict(self) -> Dict[str, Any]:

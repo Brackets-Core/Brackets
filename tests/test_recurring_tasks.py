@@ -376,6 +376,62 @@ class TestRecurringTasks(unittest.TestCase):
         self.assertEqual(recs[0].project_id, "SOFTWARE")
         self.assertEqual(recs[0].days_of_week, [0, 2, 4])
 
+    def test_recurring_template_fixed_subtasks_and_instance_isolation(self):
+        """Las recurrentes heredan subtareas/descripción fijas de la plantilla, pero editar una instancia no altera la plantilla."""
+        rec = self.manager.create_recurring_task(
+            title="Revisión Semanal",
+            recurrence_type="weekly_days",
+            days_of_week=[0],
+            description="Contexto fijo\n[x] Paso 1\n[ ] Paso 2",
+        )
+
+        # Semana 34: hereda descripción y reinicia [x] -> [ ]
+        w34 = self.manager.load_week(2026, 34)
+        self.manager.apply_recurring_tasks(w34)
+        t34 = next(
+            self.manager.tasks[tid]
+            for tid in w34.days[0].task_ids
+            if self.manager.tasks[tid].recurring_id == rec.id
+        )
+        self.assertEqual(t34.description, "Contexto fijo\n[ ] Paso 1\n[ ] Paso 2")
+
+        # Editar solo la instancia de W34: añadir subtarea y nota
+        t34.description = f"{t34.description}\n[ ] Extra solo W34\nNota puntual"
+        self.manager.save_tasks()
+
+        # La plantilla NO debe haber cambiado
+        self.assertEqual(
+            self.manager.recurring_tasks[rec.id].description,
+            "Contexto fijo\n[x] Paso 1\n[ ] Paso 2",
+        )
+
+        # Semana 35: nueva instancia hereda solo la plantilla fija, sin los cambios de W34
+        w35 = self.manager.load_week(2026, 35)
+        self.manager.apply_recurring_tasks(w35)
+        t35 = next(
+            self.manager.tasks[tid]
+            for tid in w35.days[0].task_ids
+            if self.manager.tasks[tid].recurring_id == rec.id
+        )
+        self.assertEqual(t35.description, "Contexto fijo\n[ ] Paso 1\n[ ] Paso 2")
+
+        # Actualizar la plantilla afecta a futuras ocurrencias (W36)
+        self.manager.update_recurring_task(rec.id, description="Nuevo fijo\n[ ] Paso A")
+        w36 = WeekSchedule(
+            year=2026,
+            month=8,
+            week_number=36,
+            days=[DaySchedule(day_number=d, task_ids=[]) for d in [31]],
+        )
+        self.manager.save_week(w36)
+        self.manager.apply_recurring_tasks(w36)
+        t36 = next(
+            self.manager.tasks[tid]
+            for tid in w36.days[0].task_ids
+            if self.manager.tasks[tid].recurring_id == rec.id
+        )
+        self.assertEqual(t36.description, "Nuevo fijo\n[ ] Paso A")
+
 
 if __name__ == "__main__":
     unittest.main()

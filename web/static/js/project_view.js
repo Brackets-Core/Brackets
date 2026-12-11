@@ -104,6 +104,9 @@ function renderProjectTaskCard(task, opts = {}) {
     ? `<input type="checkbox" class="task-checkbox" ${doneFlag ? 'checked' : ''}>`
     : '';
   const premojiHtml = task.premoji ? `<span class="task-premoji">${task.premoji}</span>` : '';
+  const subtaskBadgeHtml = typeof buildSubtaskCountBadgeHtml === 'function'
+    ? buildSubtaskCountBadgeHtml(task.description)
+    : '';
   const hasDetails = Boolean(task.description && String(task.description).trim());
   const descIndicatorHtml = hasDetails
     ? `<span class="task-has-desc-indicator" title="Tiene descripción o subtareas">...</span>`
@@ -125,6 +128,7 @@ function renderProjectTaskCard(task, opts = {}) {
       <div class="task-content">
         ${premojiHtml}
         <span class="task-title">${formatProjectInlineText(task.title || '')}</span>
+        ${subtaskBadgeHtml}
         ${weekPillHtml}
         ${pomoPillHtml}
         ${descIndicatorHtml}
@@ -158,6 +162,9 @@ function renderProjectTaskCard(task, opts = {}) {
           chk.checked = !willBeDone;
           if (typeof showToast === 'function') showToast('No se pudo actualizar la tarea', 'error');
           return;
+        }
+        if (willBeDone && typeof finishPomodoroIfTaskCompleted === 'function') {
+          await finishPomodoroIfTaskCompleted(task.id);
         }
         await refreshProjectPageAndHub(projectId);
       } catch (err) {
@@ -193,7 +200,10 @@ function renderProjectTaskCard(task, opts = {}) {
         });
         if (res.ok) {
           if (typeof showToast === 'function') showToast('Tarea agendada a hoy', 'success');
-          await refreshProjectPageAndHub(projectId);
+          if (willBeDone && typeof finishPomodoroIfTaskCompleted === 'function') {
+          await finishPomodoroIfTaskCompleted(task.id);
+        }
+        await refreshProjectPageAndHub(projectId);
         } else {
           if (typeof showToast === 'function') showToast('No se pudo agendar la tarea', 'error');
         }
@@ -271,6 +281,16 @@ function renderProjectTopicCard(topic) {
     </div>
   `;
   wireProjectInlineLinks(card);
+
+  card.addEventListener('click', (e) => {
+    if (e.target.closest('.task-project-tag') || e.target.closest('a.inline-def-link')) {
+      return;
+    }
+    if (typeof openTopicViewModal === 'function') {
+      openTopicViewModal(topic);
+    }
+  });
+
   return card;
 }
 
@@ -360,20 +380,26 @@ async function openProjectPage(projectId, options = {}) {
 
     dom.projectPageView.innerHTML = `
       <div class="proj-page-topbar">
-        <div class="proj-page-topbar-left">
-          <button type="button" id="btnProjBackToWeek" class="btn-edit-cancel proj-back-btn">← Volver a la semana</button>
+        <div class="proj-page-nav-row">
+          <div class="proj-page-nav-left">
+            <button type="button" id="btnProjBackToWeek" class="btn-edit-cancel proj-back-btn">← Volver a la semana</button>
+            <button type="button" id="btnProjBackToProjects" class="btn-edit-cancel proj-back-btn" title="Volver al estado global de proyectos">← Proyectos</button>
+          </div>
+          <div class="proj-page-topbar-controls">
+            <button type="button" id="btnProjRename" class="btn-edit-cancel proj-action-btn" title="Renombrar proyecto (ID, nombre y descripción)">✏️ Renombrar</button>
+            <select id="projPageStatusSelect" class="edit-select proj-status-select proj-status-pill" title="Estado del proyecto">
+              <option value="active" ${statusNorm === 'active' ? 'selected' : ''}>🟢 Activo</option>
+              <option value="inactive" ${statusNorm === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
+              <option value="resolved" ${statusNorm === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
+            </select>
+            <button type="button" id="btnProjSyncMd" class="btn-edit-cancel proj-sync-btn proj-action-btn" title="Sincronizar archivo Markdown del proyecto">🔄 Sincronizar .md</button>
+          </div>
+        </div>
+        <div class="proj-page-title-row">
           <div class="proj-page-title-wrap">
             <h2 class="proj-page-title">${projTitleText}</h2>
             ${project.description ? `<p class="proj-page-desc">${escapeHtml(project.description)}</p>` : ''}
           </div>
-        </div>
-        <div class="proj-page-topbar-controls">
-          <select id="projPageStatusSelect" class="edit-select proj-status-select" title="Estado del proyecto">
-            <option value="active" ${statusNorm === 'active' ? 'selected' : ''}>🟢 Activo</option>
-            <option value="inactive" ${statusNorm === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
-            <option value="resolved" ${statusNorm === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
-          </select>
-          <button type="button" id="btnProjSyncMd" class="btn-edit-cancel proj-sync-btn" title="Sincronizar archivo Markdown del proyecto">🔄 Sincronizar .md</button>
           ${mdFilePill}
         </div>
       </div>
@@ -501,6 +527,28 @@ async function openProjectPage(projectId, options = {}) {
       btnBack.addEventListener('click', closeProjectPage);
     }
 
+    const btnBackProjects = document.getElementById('btnProjBackToProjects');
+    if (btnBackProjects) {
+      btnBackProjects.addEventListener('click', () => {
+        closeProjectPage();
+        if (typeof openProjectsOverviewModal === 'function') {
+          openProjectsOverviewModal();
+        }
+      });
+    }
+
+    const btnRename = document.getElementById('btnProjRename');
+    if (btnRename && typeof openProjectRenameModal === 'function') {
+      btnRename.addEventListener('click', () => {
+        openProjectRenameModal(project, async (res) => {
+          if (res && res.project && res.project.id) {
+            state.activeProjectPageId = res.project.id;
+            await refreshProjectPageAndHub(res.project.id);
+          }
+        });
+      });
+    }
+
     const statusSelect = document.getElementById('projPageStatusSelect');
     if (statusSelect) {
       statusSelect.addEventListener('change', async () => {
@@ -530,7 +578,9 @@ async function openProjectPage(projectId, options = {}) {
     const btnSyncMd = document.getElementById('btnProjSyncMd');
     if (btnSyncMd) {
       btnSyncMd.addEventListener('click', async () => {
-        btnSyncMd.disabled = true;
+        if (btnSyncMd.disabled) return;
+        if (typeof setButtonBusy === 'function') setButtonBusy(btnSyncMd, true);
+        else btnSyncMd.disabled = true;
         try {
           const syncRes = await fetch(`/api/projects/${encodeURIComponent(resolvedPid)}/sync`, {
             method: 'POST',
@@ -552,7 +602,8 @@ async function openProjectPage(projectId, options = {}) {
           console.error('Error syncing project markdown:', err);
           if (typeof showToast === 'function') showToast('Error sincronizando el proyecto', 'error');
         } finally {
-          btnSyncMd.disabled = false;
+          if (typeof setButtonBusy === 'function') setButtonBusy(btnSyncMd, false);
+          else btnSyncMd.disabled = false;
         }
       });
     }
@@ -566,13 +617,15 @@ async function openProjectPage(projectId, options = {}) {
     }
 
     const submitQuickAdd = async () => {
+      if (btnQuickAdd && btnQuickAdd.disabled) return;
       const title = (quickInput ? quickInput.value : '').trim();
       if (!title) {
         if (quickInput) quickInput.focus();
         return;
       }
       const targetVal = quickTarget ? quickTarget.value : 'backlog';
-      if (btnQuickAdd) btnQuickAdd.disabled = true;
+      if (typeof setButtonBusy === 'function') setButtonBusy(btnQuickAdd, true, { inputEl: quickInput });
+      else if (btnQuickAdd) btnQuickAdd.disabled = true;
       try {
         let createRes;
         if (targetVal === 'backlog') {
@@ -613,7 +666,8 @@ async function openProjectPage(projectId, options = {}) {
         console.error('Error adding task from project page:', err);
         if (typeof showToast === 'function') showToast('Error al crear la tarea', 'error');
       } finally {
-        if (btnQuickAdd) btnQuickAdd.disabled = false;
+        if (typeof setButtonBusy === 'function') setButtonBusy(btnQuickAdd, false, { inputEl: quickInput });
+        else if (btnQuickAdd) btnQuickAdd.disabled = false;
       }
     };
 

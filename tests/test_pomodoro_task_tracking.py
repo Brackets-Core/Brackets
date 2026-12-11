@@ -198,6 +198,32 @@ class TestPomodoroWebServiceAndApi(unittest.TestCase):
             )
         self.assertEqual(ctx_missing.exception.code, 400)
 
+    def test_log_task_pomodoro_writes_to_log4brackets(self):
+        """Registrar tiempo Pomodoro escribe una entrada POMODORO en log4brackets."""
+        from datetime import datetime
+        from worklog.log4brackets import log4brackets
+
+        created = self.service.create_task(
+            vault_identifier=self.vault_dir,
+            title="Tarea con log4brackets",
+            target="week",
+            year=2026,
+            week_number=40,
+        )
+        task_id = created["task"]["id"]
+        self.service.log_task_pomodoro(
+            vault_identifier=self.vault_dir,
+            task_id=task_id,
+            minutes=20,
+        )
+        log_file = log4brackets._get_log_filepath(datetime.now())
+        self.assertTrue(os.path.exists(log_file))
+        with open(log_file, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("[POMODORO]", content)
+        self.assertIn("focus_completed", content)
+        self.assertIn(task_id, content)
+
 
 if __name__ == "__main__":
     unittest.main()

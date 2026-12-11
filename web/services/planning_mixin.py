@@ -685,3 +685,23 @@ class PlanningServiceMixin:
         mgr = self.get_entity_manager(vault_path)
         res = ProjectPageSyncService(mgr, vault_path).sync_and_render_all_projects()
         return {"success": True, **res}
+
+    def get_project_delete_preview(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+    ) -> Dict[str, Any]:
+        """Devuelve el impacto de eliminar un proyecto (entidades a reasignar a POR_ASIGNAR y .md)."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        return mgr.analyze_project_deletion(project_id, vault_root=vault_path)
+
+    def delete_project(
+        self,
+        vault_identifier: Optional[str] = None,
+        project_id: str = "",
+    ) -> Dict[str, Any]:
+        """Elimina un proyecto y su .md reasignando sus entidades a POR_ASIGNAR."""
+        vault_path = self.resolve_vault_path(vault_identifier)
+        mgr = self.get_entity_manager(vault_path)
+        return mgr.delete_project(project_id, vault_root=vault_path)

@@ -140,6 +140,14 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
                     vault = query.get("vault", [None])[0]
                     return self._send_json(200, svc.list_available_weeks(vault_identifier=vault))
 
+                elif (wk_prev_match := re.match(r"^/api/weeks/(\d{4})/(\d{1,2})/delete-preview$", path)):
+                    vault = query.get("vault", [None])[0]
+                    y_val, w_val = int(wk_prev_match.group(1)), int(wk_prev_match.group(2))
+                    return self._send_json(
+                        200,
+                        svc.get_week_delete_preview(vault_identifier=vault, year=y_val, week_number=w_val),
+                    )
+
                 elif path == "/api/recurring":
                     vault = query.get("vault", [None])[0]
                     return self._send_json(200, svc.list_recurring(vault_identifier=vault))
@@ -147,6 +155,17 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
                 elif path == "/api/projects":
                     vault = query.get("vault", [None])[0]
                     return self._send_json(200, svc.get_projects_overview(vault_identifier=vault))
+
+                elif (proj_prev_match := re.match(r"^/api/projects/([^/]+)/delete-preview$", path)):
+                    project_id = urllib.parse.unquote(proj_prev_match.group(1))
+                    vault = query.get("vault", [None])[0]
+                    try:
+                        return self._send_json(
+                            200,
+                            svc.get_project_delete_preview(vault_identifier=vault, project_id=project_id),
+                        )
+                    except ValueError as e:
+                        return self._send_json(400, {"error": str(e)})
 
                 elif (proj_match := re.match(r"^/api/projects/([^/]+)$", path)):
                     project_id = urllib.parse.unquote(proj_match.group(1))
@@ -240,6 +259,7 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
         (re.compile(r"^/api/definitions/([^/]+)$"), "_handle_patch_definition"),
         ("/api/weeks/weight", "_handle_weeks_weight"),
         (re.compile(r"^/api/recurring/([^/]+)/toggle$"), "_handle_patch_toggle_recurring"),
+        (re.compile(r"^/api/recurring/([^/]+)$"), "_handle_patch_recurring"),
         (re.compile(r"^/api/ideas/([^/]+)$"), "_handle_patch_idea"),
         (re.compile(r"^/api/projects/([^/]+)$"), "_handle_patch_project"),
     )
@@ -641,6 +661,16 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
         res = svc.toggle_recurring(vault_identifier=body.get("vault"), recurring_id=rec_id)
         return self._send_json(200, res)
 
+    def _handle_patch_recurring(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
+        rec_id = urllib.parse.unquote(match.group(1))
+        res = svc.update_recurring(
+            vault_identifier=body.get("vault"),
+            recurring_id=rec_id,
+            title=body.get("title"),
+            description=body.get("description"),
+        )
+        return self._send_json(200, res)
+
     def _handle_patch_idea(self, svc: BracketsWebService, body: dict, match: re.Match[str]):
         idea_id = urllib.parse.unquote(match.group(1))
         res = svc.update_idea_status(
@@ -658,6 +688,7 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
             status=body.get("status"),
             name=body.get("name"),
             description=body.get("description"),
+            new_id=body.get("new_id"),
         )
         return self._send_json(200, res)
 
@@ -735,6 +766,32 @@ class BracketsApiHandler(SimpleHTTPRequestHandler):
                     idx = int(vac_del_match.group(1))
                     res = svc.delete_calendar_vacation(vault_identifier=vault, index=idx)
                     return self._send_json(200, res)
+
+                # DELETE /api/weeks/{year}/{week}
+                wk_del_match = re.match(r"^/api/weeks/(\d{4})/(\d{1,2})$", path)
+                if wk_del_match:
+                    y_val, w_val = int(wk_del_match.group(1)), int(wk_del_match.group(2))
+                    del_excl = bool(body.get("delete_exclusive_entities", False))
+                    try:
+                        res = svc.delete_week(
+                            vault_identifier=vault,
+                            year=y_val,
+                            week_number=w_val,
+                            delete_exclusive_entities=del_excl,
+                        )
+                        return self._send_json(200, res)
+                    except ValueError as e:
+                        return self._send_json(404, {"error": str(e)})
+
+                # DELETE /api/projects/{project_id}
+                proj_del_match = re.match(r"^/api/projects/([^/]+)$", path)
+                if proj_del_match:
+                    project_id = urllib.parse.unquote(proj_del_match.group(1))
+                    try:
+                        res = svc.delete_project(vault_identifier=vault, project_id=project_id)
+                        return self._send_json(200, res)
+                    except ValueError as e:
+                        return self._send_json(400, {"error": str(e)})
 
                 return self._send_json(404, {"error": f"Ruta DELETE no encontrada: {path}"})
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
