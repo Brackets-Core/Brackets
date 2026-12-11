@@ -153,7 +153,7 @@ document.addEventListener('mousedown', (e) => {
   }
 });
 
-const APP_PWA_VERSION = 'v2.6.4';
+const APP_PWA_VERSION = 'v2.6.5';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const verBadge = document.getElementById('appVersionBadge');
@@ -3378,9 +3378,12 @@ async function openSwitchWeekModal() {
             <strong>🗓️ Semana ${w.week_number} (${w.year})</strong>
             <span style="color:var(--text-dim);font-size:0.78rem;margin-left:8px;">${escapeHtml(w.file || w.key)}</span>
           </div>
-          <button type="button" class="btn-edit-save btn-select-week" data-year="${w.year}" data-week="${w.week_number}">
-            ${isCurrent ? 'Activa ✓' : 'Abrir'}
-          </button>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn-edit-save btn-select-week" data-year="${w.year}" data-week="${w.week_number}">
+              ${isCurrent ? 'Activa ✓' : 'Abrir'}
+            </button>
+            <button type="button" class="btn-edit-delete btn-delete-week" data-year="${w.year}" data-week="${w.week_number}" title="Eliminar semana ${w.week_number} (${w.year})">🗑️</button>
+          </div>
         </div>
       `;
     }).join('');
@@ -3404,8 +3407,112 @@ async function openSwitchWeekModal() {
         showToast(`Semana ${state.activeWeekNumber} (${state.activeYear}) abierta`, 'info');
       });
     });
+
+    el.modalBody.querySelectorAll('.btn-delete-week').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const y = parseInt(b.dataset.year, 10);
+        const w = parseInt(b.dataset.week, 10);
+        openDeleteWeekConfirmModal(y, w);
+      });
+    });
   } catch (err) {
     el.modalBody.innerHTML = `<div class="empty-state">Error cargando lista de semanas.</div>`;
+  }
+}
+
+async function openDeleteWeekConfirmModal(year, weekNumber) {
+  const key = `${year}-W${String(weekNumber).padStart(2, '0')}`;
+  openModal(`🗑️ Eliminar Semana ${weekNumber} (${year})`, `<div style="color:var(--text-muted);">Analizando impacto de ${escapeHtml(key)}...</div>`);
+  try {
+    const res = await fetch(`/api/weeks/${year}/${weekNumber}/delete-preview?vault=${encodeURIComponent(state.currentVault || '')}`);
+    const preview = await res.json();
+    if (!res.ok) throw new Error(preview.error || `HTTP ${res.status}`);
+
+    const filesList = [];
+    if (preview.md_file) filesList.push(`<li><code>${escapeHtml(preview.md_file)}</code></li>`);
+    if (preview.yaml_file) filesList.push(`<li><code>${escapeHtml(preview.yaml_file)}</code></li>`);
+
+    const exclTasks = (preview.exclusive_task_ids || []).length;
+    const exclTopics = (preview.exclusive_topic_ids || []).length;
+    const exclNotes = (preview.exclusive_note_ids || []).length;
+    const exclTotal = preview.exclusive_total || (exclTasks + exclTopics + exclNotes);
+    const sharedTotal = preview.shared_total || 0;
+
+    const exclusiveOptHtml = exclTotal > 0
+      ? `
+        <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface);cursor:pointer;">
+          <input type="checkbox" id="chkDeleteExclusiveWeekEntities" style="margin-top:3px;">
+          <span style="font-size:0.86rem;line-height:1.4;">
+            <strong>Eliminar también ${exclTotal} elementos exclusivos de esta semana</strong><br>
+            <span style="color:var(--text-muted);font-size:0.78rem;">
+              ${exclTasks} tareas, ${exclTopics} topics y ${exclNotes} notas que no aparecen en ninguna otra semana.
+            </span>
+          </span>
+        </label>
+      `
+      : '';
+
+    const sharedInfoHtml = sharedTotal > 0
+      ? `<p style="font-size:0.82rem;color:var(--text-muted);margin:0;">✅ Hay <strong>${sharedTotal}</strong> elementos compartidos con otras semanas que <strong>permanecerán intactos</strong>.</p>`
+      : '';
+
+    el.modalBody.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <p style="margin:0;color:var(--text-main);">
+          Esta acción eliminará permanentemente los archivos de la <strong>Semana ${weekNumber} (${year})</strong>:
+        </p>
+        <ul style="margin:0;padding-left:20px;font-size:0.85rem;color:var(--text-muted);">
+          ${filesList.join('') || '<li>Sin archivos detectados</li>'}
+        </ul>
+        ${sharedInfoHtml}
+        ${exclusiveOptHtml}
+        <div class="edit-actions-row" style="margin-top:4px;">
+          <div class="edit-actions-left"></div>
+          <div class="edit-actions-right">
+            <button type="button" id="btnCancelDeleteWeek" class="btn-edit-cancel">← Volver</button>
+            <button type="button" id="btnConfirmDeleteWeek" class="btn-edit-delete" style="padding:7px 14px;font-weight:600;">🗑️ Eliminar Semana</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btnCancelDeleteWeek')?.addEventListener('click', () => openSwitchWeekModal());
+
+    const btnConfirm = document.getElementById('btnConfirmDeleteWeek');
+    btnConfirm?.addEventListener('click', async () => {
+      if (btnConfirm.disabled) return;
+      const deleteExclusive = Boolean(document.getElementById('chkDeleteExclusiveWeekEntities')?.checked);
+      setButtonBusy(btnConfirm, true, 'Eliminando...');
+      try {
+        const delRes = await fetch(`/api/weeks/${year}/${weekNumber}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vault: state.currentVault,
+            delete_exclusive_entities: deleteExclusive
+          })
+        });
+        const delData = await delRes.json().catch(() => ({}));
+        if (!delRes.ok) throw new Error(delData.error || `HTTP ${delRes.status}`);
+
+        if (state.activeYear === year && state.activeWeekNumber === weekNumber) {
+          state.activeYear = null;
+          state.activeWeekNumber = null;
+          state.activeDayNumber = null;
+        }
+        closeModal();
+        await loadHub();
+        showToast(`Semana ${weekNumber} (${year}) eliminada correctamente`, 'success');
+      } catch (err) {
+        console.error('Error eliminando semana:', err);
+        showToast(err.message || 'No se pudo eliminar la semana', 'error');
+      } finally {
+        setButtonBusy(btnConfirm, false);
+      }
+    });
+  } catch (err) {
+    el.modalBody.innerHTML = `<div class="empty-state">Error analizando la semana: ${escapeHtml(err.message || '')}</div>`;
   }
 }
 
@@ -3882,11 +3989,14 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
                   ${hasSubtitle ? `<div class="proj-card-subtitle">${escapeHtml(p.name)}</div>` : ''}
                 </div>
               </div>
-              <select class="edit-select proj-status-select proj-status-pill" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
-                <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
-                <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
-                <option value="resolved" ${st === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
-              </select>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <select class="edit-select proj-status-select proj-status-pill" data-id="${escapeHtml(p.id)}" title="Estado del proyecto">
+                  <option value="active" ${st === 'active' ? 'selected' : ''}>🟢 Activo</option>
+                  <option value="inactive" ${st === 'inactive' ? 'selected' : ''}>⏸️ Inactivo</option>
+                  <option value="resolved" ${st === 'resolved' ? 'selected' : ''}>✅ Resuelto</option>
+                </select>
+                ${(p.id !== 'GENERAL' && p.id !== 'POR_ASIGNAR') ? `<button type="button" class="btn-edit-delete btn-delete-project" data-id="${escapeHtml(p.id)}" title="Eliminar proyecto ${escapeHtml(p.id)}">🗑️</button>` : ''}
+              </div>
             </div>
             <div class="proj-overview-progress-wrap">
               <div class="proj-overview-pct">${pct}%</div>
@@ -3934,6 +4044,13 @@ async function openProjectsOverviewModal(activeFilter = 'all') {
           btn.addEventListener('click', async (e) => {
             e.stopPropagation();
             await moveProjectByOffset(btn.dataset.id, 1);
+          });
+        });
+
+        listEl.querySelectorAll('.btn-delete-project').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openDeleteProjectConfirmModal(btn.dataset.id, filterVal);
           });
         });
 
@@ -4202,6 +4319,82 @@ function openProjectRenameModal(project, onSuccess = null) {
         setButtonBusy(btnSave, false);
       }
     });
+  }
+}
+
+async function openDeleteProjectConfirmModal(projectId, returnFilter = 'all') {
+  openModal(`🗑️ Eliminar Proyecto (${escapeHtml(projectId)})`, `<div style="color:var(--text-muted);">Analizando impacto de ${escapeHtml(projectId)}...</div>`);
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/delete-preview?vault=${encodeURIComponent(state.currentVault || '')}`);
+    const preview = await res.json();
+    if (!res.ok) throw new Error(preview.error || `HTTP ${res.status}`);
+
+    if (preview.reserved) {
+      el.modalBody.innerHTML = `<div class="empty-state">El proyecto del sistema <strong>${escapeHtml(preview.project_id)}</strong> no se puede eliminar.</div>`;
+      return;
+    }
+
+    const mdInfo = preview.md_file
+      ? `<li>Se eliminará su página Markdown <code>${escapeHtml(preview.md_file)}</code>.</li>`
+      : '';
+    const reassignTotal = preview.reassigned_total || 0;
+    const reassignInfo = reassignTotal > 0
+      ? `<li>Se reasignarán <strong>${reassignTotal} elementos</strong> (${preview.task_count || 0} tareas, ${preview.topic_count || 0} topics, ${preview.note_count || 0} notas, ${preview.idea_count || 0} ideas) a <code>POR_ASIGNAR</code> para preservar el historial.</li>`
+      : `<li>No tiene tareas, topics ni notas vinculadas.</li>`;
+
+    el.modalBody.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <p style="margin:0;color:var(--text-main);">
+          ¿Seguro que quieres eliminar el proyecto <strong>${escapeHtml(preview.project_id)}</strong>?
+        </p>
+        <ul style="margin:0;padding-left:20px;font-size:0.85rem;color:var(--text-muted);">
+          <li>Se eliminará su registro de <code>data/tables/projects.yaml</code>.</li>
+          ${mdInfo}
+          ${reassignInfo}
+        </ul>
+        <p style="margin:0;font-size:0.8rem;color:var(--text-dim);">
+          💡 Consejo: si es un proyecto terminado que quieres conservar en métricas, márcalo como <strong>✅ Resuelto</strong> o <strong>⏸️ Inactivo</strong> en lugar de eliminarlo.
+        </p>
+        <div class="edit-actions-row" style="margin-top:4px;">
+          <div class="edit-actions-left"></div>
+          <div class="edit-actions-right">
+            <button type="button" id="btnCancelDeleteProj" class="btn-edit-cancel">← Volver</button>
+            <button type="button" id="btnConfirmDeleteProj" class="btn-edit-delete" style="padding:7px 14px;font-weight:600;">🗑️ Eliminar Proyecto</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btnCancelDeleteProj')?.addEventListener('click', () => openProjectsOverviewModal(returnFilter));
+
+    const btnConfirm = document.getElementById('btnConfirmDeleteProj');
+    btnConfirm?.addEventListener('click', async () => {
+      if (btnConfirm.disabled) return;
+      setButtonBusy(btnConfirm, true, 'Eliminando...');
+      try {
+        const delRes = await fetch(`/api/projects/${encodeURIComponent(preview.project_id)}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vault: state.currentVault })
+        });
+        const delData = await delRes.json().catch(() => ({}));
+        if (!delRes.ok) throw new Error(delData.error || `HTTP ${delRes.status}`);
+
+        if (state.activeProjectPageId && state.activeProjectPageId.toUpperCase() === preview.project_id.toUpperCase()) {
+          if (typeof closeProjectPage === 'function') closeProjectPage();
+        }
+        showToast(`Proyecto ${preview.project_id} eliminado`, 'success');
+        await loadHub();
+        openProjectsOverviewModal(returnFilter);
+      } catch (err) {
+        console.error('Error eliminando proyecto:', err);
+        showToast(err.message || 'No se pudo eliminar el proyecto', 'error');
+      } finally {
+        setButtonBusy(btnConfirm, false);
+      }
+    });
+  } catch (err) {
+    el.modalBody.innerHTML = `<div class="empty-state">Error analizando el proyecto: ${escapeHtml(err.message || '')}</div>`;
   }
 }
 

@@ -3631,10 +3631,80 @@
         return { success: true };
       }
 
-      // 11. Semanas: GET /api/weeks, POST /api/weeks/next, POST /api/weeks/extra-day, POST/PATCH /api/weeks/weight
+      // 11. Semanas: GET /api/weeks, preview/delete semana, POST /api/weeks/next, POST /api/weeks/extra-day, POST/PATCH /api/weeks/weight
       if (pathname === '/api/weeks' && method === 'GET') {
         const weeks = await this.listAvailableWeeks(vault);
         return { weeks };
+      }
+      const mWeekPreview = pathname.match(/^\/api\/weeks\/(\d{4})\/(\d{1,2})\/delete-preview$/);
+      if (mWeekPreview && method === 'GET') {
+        const yVal = Number(mWeekPreview[1]);
+        const wVal = Number(mWeekPreview[2]);
+        const key = `${yVal}-W${String(wVal).padStart(2, '0')}`;
+        const weeks = await this.listAvailableWeeks(vault);
+        const found = weeks.find((w) => Number(w.year) === yVal && Number(w.week_number) === wVal);
+        const yamlRel = `data/weeks/${key}.yaml`;
+        let yamlExists = false;
+        try {
+          await GitHubRestClient.getFile(vault, yamlRel);
+          yamlExists = true;
+        } catch (_) {}
+        return {
+          year: yVal,
+          week_number: wVal,
+          key,
+          yaml_exists: yamlExists,
+          yaml_file: yamlExists ? yamlRel : null,
+          md_exists: Boolean(found && found.file),
+          md_file: found ? found.file : null,
+          exclusive_task_ids: [],
+          shared_task_ids: [],
+          exclusive_topic_ids: [],
+          shared_topic_ids: [],
+          exclusive_note_ids: [],
+          shared_note_ids: [],
+          exclusive_total: 0,
+          shared_total: 0
+        };
+      }
+      const mWeekDel = pathname.match(/^\/api\/weeks\/(\d{4})\/(\d{1,2})$/);
+      if (mWeekDel && method === 'DELETE') {
+        const yVal = Number(mWeekDel[1]);
+        const wVal = Number(mWeekDel[2]);
+        const key = `${yVal}-W${String(wVal).padStart(2, '0')}`;
+        const weeks = await this.listAvailableWeeks(vault);
+        const found = weeks.find((w) => Number(w.year) === yVal && Number(w.week_number) === wVal);
+        let deletedMd = false;
+        let deletedYaml = false;
+        if (found && found.file) {
+          try {
+            await GitHubRestClient.deleteFile(vault, found.file, `chore(week): delete ${found.file}`);
+            deletedMd = true;
+          } catch (_) {}
+        }
+        const yamlRel = `data/weeks/${key}.yaml`;
+        try {
+          await GitHubRestClient.deleteFile(vault, yamlRel, `chore(week): delete ${yamlRel}`);
+          deletedYaml = true;
+        } catch (_) {}
+        if (!deletedMd && !deletedYaml) {
+          const err = new Error(`Semana ${key} no encontrada`);
+          err.status = 404;
+          throw err;
+        }
+        return {
+          success: true,
+          year: yVal,
+          week_number: wVal,
+          key,
+          deleted_yaml: deletedYaml,
+          deleted_md: deletedMd,
+          md_file: found ? found.file : null,
+          removed_tasks: 0,
+          removed_topics: 0,
+          removed_notes: 0,
+          preserved_shared_total: 0
+        };
       }
       if (pathname === '/api/weeks/next' && method === 'POST') {
         const nextWeekNum = weekState.week_number >= 52 ? 1 : weekState.week_number + 1;
@@ -3934,11 +4004,89 @@
         return await this.syncProjectPage(vault, projectId, { weekState });
       }
 
+      const mProjPreview = pathname.match(/^\/api\/projects\/([^/]+)\/delete-preview$/);
+      if (mProjPreview && method === 'GET') {
+        const rawId = decodeURIComponent(mProjPreview[1]).trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
+        const reserved = rawId === 'GENERAL' || rawId === 'POR_ASIGNAR';
+        const mdRel = `[📋PROJECTS][${rawId}]Main.md`;
+        let mdExists = false;
+        try {
+          await GitHubRestClient.getFile(vault, mdRel);
+          mdExists = true;
+        } catch (_) {}
+        const allTasks = [...(weekState.week_tasks || []), ...(weekState.days || []).flatMap((d) => d.tasks || [])];
+        const taskCount = allTasks.filter((t) => String(t.project_id || '').toUpperCase() === rawId).length;
+        const topicCount = (weekState.topics || []).filter((tp) => String(tp.project_id || '').toUpperCase() === rawId).length;
+        const noteCount = (weekState.notes || []).filter((n) => String(n.project_id || '').toUpperCase() === rawId).length;
+        return {
+          project_id: rawId,
+          name: rawId,
+          exists: true,
+          reserved,
+          md_exists: mdExists,
+          md_file: mdExists ? mdRel : null,
+          task_count: taskCount,
+          topic_count: topicCount,
+          note_count: noteCount,
+          idea_count: 0,
+          reassigned_total: taskCount + topicCount + noteCount
+        };
+      }
+
       const mProj = pathname.match(/^\/api\/projects\/([^/]+)$/);
       if (mProj && decodeURIComponent(mProj[1]).trim().toLowerCase() !== 'sync-all') {
         const rawProjParam = decodeURIComponent(mProj[1]);
         if (method === 'GET') {
           return await this.getProjectDetail(vault, rawProjParam, { weekState });
+        }
+        if (method === 'DELETE') {
+          const rawId = rawProjParam.trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
+          if (rawId === 'GENERAL' || rawId === 'POR_ASIGNAR') {
+            const err = new Error(`El proyecto del sistema '${rawId}' no se puede eliminar`);
+            err.status = 400;
+            throw err;
+          }
+          let removedFromTable = false;
+          try {
+            const pf = await GitHubRestClient.getFile(vault, 'data/tables/projects.yaml');
+            const lines = (pf.content || '').split(/\r?\n/);
+            const kept = [];
+            let skipping = false;
+            for (let i = 0; i < lines.length; i++) {
+              const idM = lines[i].match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_-]+)['"]?/);
+              if (idM) {
+                if (idM[1].trim().toUpperCase() === rawId) {
+                  skipping = true;
+                  removedFromTable = true;
+                  continue;
+                }
+                skipping = false;
+              } else if (skipping && /^\S/.test(lines[i])) {
+                skipping = false;
+              }
+              if (!skipping) kept.push(lines[i]);
+            }
+            if (removedFromTable) {
+              await GitHubRestClient.putFile(vault, 'data/tables/projects.yaml', kept.join('\n'), `chore(project): delete ${rawId}`);
+            }
+          } catch (_) {}
+          let deletedMd = false;
+          const mdRel = `[📋PROJECTS][${rawId}]Main.md`;
+          try {
+            await GitHubRestClient.deleteFile(vault, mdRel, `chore(project): delete ${mdRel}`);
+            deletedMd = true;
+          } catch (_) {}
+          return {
+            success: true,
+            project_id: rawId,
+            removed_from_table: removedFromTable,
+            deleted_md: deletedMd,
+            md_file: deletedMd ? mdRel : null,
+            reassigned_tasks: 0,
+            reassigned_topics: 0,
+            reassigned_notes: 0,
+            reassigned_ideas: 0
+          };
         }
         if (method === 'PATCH') {
           const rawId = rawProjParam.trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_');
